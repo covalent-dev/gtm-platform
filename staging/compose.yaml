@@ -1,0 +1,288 @@
+# The staging stack (B3-2, COV-24): Twenty, LeadPipe's database, Mailpit and the demo board, on synthetic data.
+#
+# Rules every service keeps (tests/test_compose.py enforces them):
+#   - the project is `gtm-staging`, every container is `gtm-staging-*`, every named volume is `gtm-staging-*`;
+#     production's `twenty` and LeadPipe's `deploy` projects can never be addressed from here;
+#   - every published port binds 127.0.0.1 (Docker bypasses ufw) and none is production's (3000, 5432, 8097);
+#   - every container has a memory limit (the VPS has no swap without Taxman's OK).
+#
+# Secrets come from staging/.env (mode 600, gitignored), which staging/bin/bootstrap.sh writes with random values.
+# Run it through the scripts in staging/bin, not by hand.
+name: gtm-staging
+
+x-twenty-env: &twenty-env
+  PG_DATABASE_URL: postgres://twenty:${GTM_STAGING_TWENTY_DB_PASSWORD:?run staging/bin/bootstrap.sh}@twenty-db:5432/twenty_staging
+  # The URL Twenty puts in links and checks origins against. Local default; the VPS sets the public hostname (COV-26).
+  SERVER_URL: ${GTM_STAGING_SERVER_URL:-http://127.0.0.1:3010}
+  REDIS_URL: redis://twenty-redis:6379
+  STORAGE_TYPE: local
+  ENCRYPTION_KEY: ${GTM_STAGING_TWENTY_ENCRYPTION_KEY:?run staging/bin/bootstrap.sh}
+  IS_SIGN_UP_DISABLED: "false"
+  TELEMETRY_ENABLED: "false"
+
+services:
+  # --- Twenty (production's version, v2.46.0), on 127.0.0.1:3010 ---------------------------------------------
+  twenty-server:
+    image: twentycrm/twenty:v2.46.0
+    container_name: gtm-staging-twenty-server
+    restart: "no"
+    ports:
+      - "127.0.0.1:3010:3000"
+    volumes:
+      - twenty-storage:/app/packages/twenty-server/.local-storage
+    environment:
+      <<: *twenty-env
+      NODE_PORT: 3000
+    depends_on:
+      twenty-db:
+        condition: service_healthy
+      twenty-redis:
+        condition: service_healthy
+    healthcheck:
+      test: curl --fail http://localhost:3000/healthz
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    mem_limit: 1536m
+
+  twenty-worker:
+    image: twentycrm/twenty:v2.46.0
+    container_name: gtm-staging-twenty-worker
+    restart: "no"
+    command: ["yarn", "worker:prod"]
+    volumes:
+      - twenty-storage:/app/packages/twenty-server/.local-storage
+    environment:
+      <<: *twenty-env
+      DISABLE_DB_MIGRATIONS: "true"
+      DISABLE_CRON_JOBS_REGISTRATION: "true"
+      # Node sizes its heap from the container limit; at 768m the worker died at ~370 MB of heap on start, and it
+      # settles near 820 MB resident once its queues start.
+      NODE_OPTIONS: --max-old-space-size=896
+    depends_on:
+      twenty-server:
+        condition: service_healthy
+    mem_limit: 1280m
+
+  twenty-db:
+    image: postgres:16
+    container_name: gtm-staging-twenty-db
+    restart: "no"
+    volumes:
+      - twenty-db:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: twenty_staging
+      POSTGRES_USER: twenty
+      POSTGRES_PASSWORD: ${GTM_STAGING_TWENTY_DB_PASSWORD:?run staging/bin/bootstrap.sh}
+    healthcheck:
+      test: pg_isready -U twenty -h localhost -d twenty_staging
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 512m
+
+  twenty-redis:
+    image: redis:8
+    container_name: gtm-staging-twenty-redis
+    restart: "no"
+    command: ["--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 128m
+
+  # --- LeadPipe's database on 127.0.0.1:5434. The name contains "staging": LeadPipe refuses a demo registry on
+  # any other (COV-22). The API itself runs as the leadpipe-staging-intel unit (LeadPipe's deploy-staging.sh).
+  leadpipe-db:
+    image: postgres:17
+    container_name: gtm-staging-leadpipe-db
+    restart: "no"
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - leadpipe-db:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: leadpipe_staging
+      POSTGRES_USER: leadpipe_staging
+      POSTGRES_PASSWORD: ${GTM_STAGING_LEADPIPE_DB_PASSWORD:?run staging/bin/bootstrap.sh}
+    healthcheck:
+      test: pg_isready -U leadpipe_staging -h localhost -d leadpipe_staging
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 512m
+
+  # --- Mailpit: the staging mail transport (crm-ops COV-21). SMTP 127.0.0.1:1025, API and UI 127.0.0.1:8025.
+  mailpit:
+    image: axllent/mailpit:v1.27.11
+    container_name: gtm-staging-mailpit
+    restart: "no"
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    volumes:
+      - mailpit:/data
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_SMTP_DISABLE_RDNS: "true"  # a reverse lookup of each client costs 10 s
+      MP_MAX_MESSAGES: "5000"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+
+  # --- The two synthetic job boards (COV-28). GTM_WORLD_DIR is a world written by `python -m gtm world`;
+  # the default is the repo's out/world. Its links say http://127.0.0.1:8090, so the port is fixed.
+  demo-board:
+    image: nginx:1.27.5-alpine
+    container_name: gtm-staging-demo-board
+    restart: "no"
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      # long form, so a mistyped GTM_WORLD_DIR fails instead of Docker creating an empty site/
+      - type: bind
+        source: ${GTM_WORLD_DIR:-../out/world}/site
+        target: /usr/share/nginx/html
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./board/nginx.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+      - /tmp
+    mem_limit: 64m
+    cpus: 0.5
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/robots.txt"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # --- Observability (COV-87): the demo watching itself. The runner pushes what the pipeline did to the Pushgateway
+  # (127.0.0.1:9191), Prometheus keeps it (127.0.0.1:9190), Grafana shows the dashboard and evaluates the alerts
+  # (127.0.0.1:3110, served from /status/; nginx publishes it behind the staging basic auth, docs/staging-observability.md).
+  # Prometheus and Grafana are the tags the private status stack already runs on the host, so only the Pushgateway is a new
+  # pull. Added memory limits: 32 + 160 + 256 MiB.
+  pushgateway:
+    image: prom/pushgateway:v1.11.0
+    container_name: gtm-staging-pushgateway
+    restart: "no"
+    # the admin API (loopback only) lets the runner wipe a finished run's series at reset
+    command: ["--web.enable-admin-api"]
+    ports:
+      - "127.0.0.1:9191:9091"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9091/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 32m
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: gtm-staging-prometheus
+    # COV-114: the status page is public, so anyone can send it a query: cap what one query may cost, and come back if it
+    # still falls over.
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --query.max-samples=1000000
+      - --query.timeout=15s
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=256MB
+      - --web.listen-address=0.0.0.0:9090
+    ports:
+      - "127.0.0.1:9190:9090"
+    volumes:
+      # the directory, not the file: a copy that replaces the file would leave a file mount on the old one
+      - type: bind
+        source: ./observability/prometheus
+        target: /etc/prometheus
+        read_only: true
+        bind:
+          create_host_path: false
+      - prometheus-data:/prometheus
+    depends_on:
+      pushgateway:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 160m
+
+  grafana:
+    # COV-114: patched 11.6 line (public anonymous instance; 11.4.0 predates the 2025 security releases). grafana/grafana is
+    # the OSS image.
+    image: grafana/grafana:11.6.16
+    container_name: gtm-staging-grafana
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3110:3000"
+    environment:
+      GF_SERVER_ROOT_URL: ${GTM_STAGING_STATUS_URL:-https://staging.covalent-ai.dev/status/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      # No login at all: no admin user is created, so there is no password to keep. Public and anonymous since COV-114:
+      # everyone is a read-only viewer; the dashboard and the alerts are provisioned from the repo; no snapshots.
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SNAPSHOTS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_USERS_DEFAULT_THEME: dark
+      GF_UNIFIED_ALERTING_MIN_INTERVAL: 10s
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/gtm-demo.json
+      GOMEMLIMIT: 200MiB
+    volumes:
+      - type: bind
+        source: ./observability/grafana/provisioning
+        target: /etc/grafana/provisioning
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./observability/grafana/dashboards
+        target: /etc/grafana/dashboards
+        read_only: true
+        bind:
+          create_host_path: false
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/status/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    mem_limit: 256m
+
+volumes:
+  twenty-db:
+    name: gtm-staging-twenty-db
+  twenty-storage:
+    name: gtm-staging-twenty-storage
+  leadpipe-db:
+    name: gtm-staging-leadpipe-db
+  mailpit:
+    name: gtm-staging-mailpit
+  prometheus-data:
+    name: gtm-staging-prometheus
+  grafana-data:
+    name: gtm-staging-grafana

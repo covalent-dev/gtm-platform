@@ -1,0 +1,16 @@
+#!/bin/sh
+# Refuse any push that updates or deletes main. Work goes through a COV-<n> ticket branch and a pull
+# request; Taxman merges in GitHub. Turn it on in a clone with:  git config core.hooksPath .githooks
+# A worktree runs it only when its own branch carries .githooks/ (it does once this has been merged).
+# `git push --no-verify` bypasses it: that is for him, not an agent.
+
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+    case "$remote_ref" in
+        refs/heads/main|refs/heads/master)
+            echo "pre-push: refusing to push to ${remote_ref#refs/heads/}." >&2
+            echo "Push a COV-<n>-slug branch and open a pull request; Taxman merges it." >&2
+            exit 1
+            ;;
+    esac
+done
+exit 0

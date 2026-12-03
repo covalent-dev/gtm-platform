@@ -1,0 +1,24 @@
+BEGIN
+Output format is unaligned.
+Tuples only is on.
+Field separator is "|".
+source_status|integrated|8
+source_status|planned|12
+runs|100|5|7|2026-01-01|2026-01-05
+run_status|failed|4
+run_status|skipped|10
+run_status|succeeded|86
+run_sums|1000|400|50|300
+postings|2000|60|70
+assess|deterministic|0|300|60|0|0|0|0
+assess|llm|1|100|60|1|1.5|1000|100
+assess|llm|2|40|20|2|2.5|2000|200
+bucket|0|rejected|30
+bucket|1|classified|20
+bucket|1|review|10
+model|deepseek-flash|137|4.000000
+research|done|9|7
+research|failed|1|0
+engagements|10
+end|1
+ROLLBACK

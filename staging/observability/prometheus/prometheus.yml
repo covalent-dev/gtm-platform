@@ -1,0 +1,14 @@
+# Staging Prometheus (COV-87): scrapes the Pushgateway the demo runner pushes to, and itself. Nothing else.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: pushgateway
+    # The pushed series carry their own `task` label and the Pushgateway's group is the job: keep what was pushed.
+    honor_labels: true
+    static_configs:
+      - targets: ["pushgateway:9091"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

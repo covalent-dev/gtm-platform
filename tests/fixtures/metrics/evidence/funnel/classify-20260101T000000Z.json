@@ -1,0 +1,1 @@
+{"dry_run": false, "reports": [{"assessed": 10, "failed": 1, "cost_usd": 0.5}], "gates": {"seen": 20, "gated": 10, "needs_review": 6, "rejected": 2}}

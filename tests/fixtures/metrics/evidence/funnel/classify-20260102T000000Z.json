@@ -1,0 +1,1 @@
+{"dry_run": false, "fixture": "tests/fixtures/funnel", "reports": [{"assessed": 999, "failed": 0, "cost_usd": 9.0}], "gates": {"seen": 999}}

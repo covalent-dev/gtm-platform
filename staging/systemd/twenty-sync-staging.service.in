@@ -1,0 +1,23 @@
+# crm-ops's handoff (LeadPipe -> Twenty) and closes (Twenty -> LeadPipe) against staging, run on demand by the demo
+# runner: no timer. A sibling of crm-ops's systemd/twenty-sync.service, with staging's root and env file.
+#   The root must not be called twenty-sync: the sync/ wrappers read /etc/<root's directory name>/env (COV-18).
+#   sed -e 's#@ROOT@#/opt/twenty-sync-staging#g' twenty-sync-staging.service.in > /etc/systemd/system/twenty-sync-staging.service
+# /etc/twenty-sync-staging/env (mode 600) holds TWENTY_API_URL=http://127.0.0.1:3010, the staging API key,
+# LEADPIPE_API_URL=http://127.0.0.1:8197, LEADPIPE_UI_URL and TWENTY_SYNC_STATE=/var/lib/twenty-sync-staging/state.json.
+[Unit]
+Description=Twenty CRM - STAGING handoff and closes (synthetic data; never production)
+After=docker.service leadpipe-staging-intel.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/twenty-sync-staging/env
+Environment=PYTHONPATH=@ROOT@
+ExecStart=@ROOT@/.venv/bin/python -m sync.leadpipe_to_twenty
+ExecStart=@ROOT@/.venv/bin/python -m sync.twenty_closes
+StateDirectory=twenty-sync-staging
+MemoryMax=512M
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=120

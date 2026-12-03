@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install "ruff>=0.6,<1"
+      - run: ruff check .
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[test]'
+      - run: python -m pytest -q
+
+  shell:
+    name: shell
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck and syntax of the staging scripts
+        run: |
+          shellcheck -x -P SCRIPTDIR staging/vps/standup.sh
+          for f in staging/vps/standup.sh staging/bin/*.sh; do bash -n "$f"; done
+
+  compose:
+    name: compose
+    runs-on: ubuntu-latest
+    env:  # stand-ins for staging/.env, which only bootstrap.sh writes
+      GTM_STAGING_TWENTY_DB_PASSWORD: ci
+      GTM_STAGING_TWENTY_ENCRYPTION_KEY: ci
+      GTM_STAGING_LEADPIPE_DB_PASSWORD: ci
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate every Compose file
+        run: |
+          files=$(find . -path ./.git -prune -o \( -name 'compose*.yaml' -o -name 'compose*.yml' -o -name 'docker-compose*.yaml' -o -name 'docker-compose*.yml' \) -print)
+          test -n "$files" || { echo "no compose file found" >&2; exit 1; }
+          for f in $files; do
+            echo "== $f"
+            docker compose -f "$f" config --quiet
+          done
+
+  board:
+    name: board
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: python -m gtm world --out out/world
+      - run: docker compose -f staging/compose.yaml up -d --wait demo-board
+        env:
+          GTM_STAGING_TWENTY_DB_PASSWORD: ci
+          GTM_STAGING_TWENTY_ENCRYPTION_KEY: ci
+          GTM_STAGING_LEADPIPE_DB_PASSWORD: ci
+      - run: python -m gtm board-check --world out/world
+      - name: Directory URLs redirect on the same port; the feed is RSS
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8090/jsonld/jobs)" = "301 http://127.0.0.1:8090/jsonld/jobs/"
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8090/feed/)" = "302 http://127.0.0.1:8090/feed/feed.xml"
+          curl -sI http://127.0.0.1:8090/feed/feed.xml | grep -qi '^content-type: application/rss+xml'
+      - if: always()
+        run: docker compose -f staging/compose.yaml down
+        env:
+          GTM_STAGING_TWENTY_DB_PASSWORD: ci
+          GTM_STAGING_TWENTY_ENCRYPTION_KEY: ci
+          GTM_STAGING_LEADPIPE_DB_PASSWORD: ci

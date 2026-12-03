@@ -1,0 +1,20 @@
+# The staging stack as a unit, started on demand (no [Install] section and no timer: nothing starts it at boot) and
+# stopped by hand or by the demo runner when it is done. Installed by the first VPS stand-up (COV-25), on Taxman's OK.
+#   sed -e 's#@REPO@#/opt/gtm-staging/gtm-platform#g' -e 's#@WORLD@#/opt/gtm-staging/world#g' \
+#     gtm-staging.service.in > /etc/systemd/system/gtm-staging.service
+[Unit]
+Description=GTM staging stack (synthetic data; never production)
+After=docker.service
+Requires=docker.service
+ConditionPathExists=@REPO@/staging/.env
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=@REPO@
+Environment=GTM_WORLD_DIR=@WORLD@
+# Never while production's nightly collection runs (the plan's risk list): the same guard as twenty-sync.service.
+ExecCondition=/bin/sh -c '! systemctl is-active --quiet leadpipe-collect.service'
+ExecStart=/usr/bin/docker compose -p gtm-staging -f @REPO@/staging/compose.yaml --env-file @REPO@/staging/.env up -d --wait
+ExecStop=/usr/bin/docker compose -p gtm-staging -f @REPO@/staging/compose.yaml --env-file @REPO@/staging/.env stop
+TimeoutStartSec=600
