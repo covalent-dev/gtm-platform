@@ -177,7 +177,7 @@ EDGE_SPECS = (
      "We need a data engineer to move buyer and lot data into one warehouse.",
      "This is a five-month contract.", "moving buyer and lot data into one warehouse"),
     ("p006-kanogroundnut-oil-api", "kano-groundnut", "org_variant",
-     "API Engineer, contract", "KanoGroundnut Oil", ("naijajobsfeed",), "Contract", "remote",
+     "API Engineer, contract", "KanoGroundnut", ("naijajobsfeed",), "Contract", "remote",
      "We need an API engineer to connect the weighbridge to our buyer portal.",
      "This is a four-month contract.", "connecting the weighbridge to the buyer portal"),
     ("p007-baobab-clinic-data-engineer", "baobab-clinic-software", "clean",

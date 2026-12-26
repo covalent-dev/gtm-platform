@@ -211,7 +211,7 @@ COMPANY_SPECS = (
 #: what the company's own site uses; the world publishes both so a merge has something to merge.
 DUPLICATE_SPELLINGS = {
     "kestrel-path": ("Kestrel Path", "KestrelPath"),
-    "kano-groundnut": ("Kano Groundnut", "KanoGroundnut Oil"),
+    "kano-groundnut": ("Kano Groundnut", "KanoGroundnut"),
 }
 
 #: The two people whose families came to Lagos from elsewhere and stayed. They hold real roles in the

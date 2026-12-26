@@ -54,7 +54,8 @@ def funnel(scenario, **override):
                "org": p.get("board_company_label") or "", "status": "gated",
                "bucket": "explicit_contract", "failed_gates": "", "llm_bucket": "explicit_contract", "llm_error": ""}
         if p["kind"] == "org_variant":
-            row["org"] = "Kestrel Path"  # folded: one organization, under one of its spellings
+            # folded: one organization per company, under one of its own spellings
+            row["org"] = demo.company_of(scenario, p["company"])["name"]
         if p["kind"] == "incomplete":
             row.update(status="needs_review", org="Company not stated")
         if p["kind"] == "on_site":

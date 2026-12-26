@@ -189,12 +189,19 @@ def judge_funnel(scenario: dict, rows: list[dict]) -> list[tuple[str, bool, str]
     out = []
     variants = postings_of(scenario, "org_variant")
     if variants:
-        orgs = {by_title[keys[p["key"]]]["org"] for p in variants if keys[p["key"]] in by_title}
-        labels = {p["board_company_label"] for p in variants}
-        out.append(("both spellings of one company are one organization, named by one of them",
-                    len(orgs) == 1 and orgs <= labels
-                    and len([p for p in variants if keys[p["key"]] in by_title]) == len(variants),
-                    " / ".join(sorted(p["board_company_label"] for p in variants)) + f" -> {sorted(orgs)}"))
+        by_company: dict[str, list[dict]] = {}
+        for p in variants:
+            by_company.setdefault(p["company"], []).append(p)
+        merged, details = True, []
+        for company_key, mine in by_company.items():
+            orgs = {by_title[keys[p["key"]]]["org"] for p in mine if keys[p["key"]] in by_title}
+            labels = {p["board_company_label"] for p in mine}
+            found = len([p for p in mine if keys[p["key"]] in by_title])
+            if not (len(orgs) == 1 and orgs <= labels and found == len(mine)):
+                merged = False
+            details.append(" / ".join(sorted(labels)) + f" -> {sorted(orgs)}")
+        out.append(("both spellings of one company are one organization, named by one of them", merged,
+                    "; ".join(details)))
     for p in postings_of(scenario, "incomplete"):
         row = by_title.get(keys[p["key"]])
         out.append((f"the posting with no employer waits for review ({p['key']})",
@@ -1025,8 +1032,10 @@ class Runner:
             if submitted.returncode or status != 200:
                 failures.append(f"{key}: submit exit {submitted.returncode}, accept {status}")
         rows = self.sql(
-            "select e.title, e.stage_key, e.status, r.research_id is not null as accepted, "
+            "select e.title, coalesce(c.company, e.company_name, '') as company, e.stage_key, e.status, "
+            "r.research_id is not null as accepted, "
             "coalesce(r.result->>'recommendation', '') as recommendation from engagements e "
+            "left join canonical_postings c on c.canonical_id = e.canonical_id "
             "left join lateral (select * from engagement_research x where x.engagement_id = e.engagement_id "
             "and x.accepted_at is not null order by x.research_id desc limit 1) r on true")
         self.record("research", [("each posting is promoted, researched by a fixture through the real validator, and accepted",
