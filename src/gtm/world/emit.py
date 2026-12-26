@@ -242,7 +242,7 @@ def _registry(world: World) -> tuple[dict[str, Any], dict[str, Any]]:
             "name": board.name,
             "homepage": f"https://{board.homepage}" if not world.fallback_example else f"https://{board.homepage}",
             "base_url": origin,
-            "source_type": "career-page" if board.kind == "career page" else "regional-board",
+            "source_type": "ats" if board.kind == "career page" else "regional-board",
             "acquisition_method": "custom-scraper",
             "integration_status": "integrated",
             "cost_model": "free",
