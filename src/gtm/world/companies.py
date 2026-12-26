@@ -128,7 +128,7 @@ COMPANY_SPECS = (
      "packs and distributes spices", "bodijafoods.com.ng"),
     ("oyo-transport", "Oyo Transport", "ng", "Ibadan", "transport",
      "runs intercity buses and a booking desk", "oyotransport.ng"),
-    # --- Kano, Enugu, Benin City -------------------------------------------------------------------
+    # --- Kano, Enugu, Warri ----------------------------------------------------------------------
     ("kano-haulage", "Kano Haulage", "ng", "Kano", "logistics",
      "hauls goods across the north", "kanohaulage.com"),
     ("kano-groundnut", "Kano Groundnut", "ng", "Kano", "agritech",
@@ -143,9 +143,9 @@ COMPANY_SPECS = (
      "distributes vaccines with cold-chain tracking", "enugupharma.com.ng"),
     ("enugu-software", "Enugu Software", "ng", "Enugu", "software",
      "builds school and church management tools", "enugusoftware.ng"),
-    ("benin-rubber", "Benin Rubber", "ng", "Benin City", "manufacturing",
+    ("benin-rubber", "Benin Rubber", "ng", "Warri", "manufacturing",
      "makes rubber products for industry", "beninrubber.com"),
-    ("edo-agro", "Edo Agro", "ng", "Benin City", "agritech",
+    ("edo-agro", "Edo Agro", "ng", "Warri", "agritech",
      "runs palm-oil processing and a farmer ledger", "edoagro.ng"),
     # --- Accra -------------------------------------------------------------------------------------
     ("kestrel-path", "Kestrel Path", "gh", "Accra", "education technology",
