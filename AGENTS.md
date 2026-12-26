@@ -14,8 +14,13 @@ and the one directory the task touches; do not preload the rest.
 
 Rules:
 
-- Everything is synthetic: `*.example` domains, fictional phone ranges (+1 555-01xx, +44 7700 900xxx),
-  invented names, a deterministic seed. Never real names, addresses, numbers, mail or exports from production.
+- Everything is synthetic: invented companies and people, a deterministic seed, and nothing taken from
+  production. The **public demo world** (COV-227) uses domains that look real — checked-unregistered
+  `.com`/`.ng`/`.com.ng`/`.gh` names, recorded in `world/domains.tsv` with the day each was checked — and
+  phone numbers in the Nigerian and Ghanaian mobile ranges. `python -m gtm world --fallback-example` puts the
+  whole world back on `*.example` and the fictional ranges (`+1 555-01xx`), which is what the tests use where
+  a real-looking domain would only add noise. A new domain is checked with `python -m gtm domains` before it
+  ships. Never real names, addresses, numbers, mail or exports from production either way.
 - Staging never touches production: the Compose project is `gtm-staging` with unique container and volume
   names, ports bind `127.0.0.1`, every container has a memory limit. No production env file, port, unit or
   database appears in this repo, and nothing here reads one.
