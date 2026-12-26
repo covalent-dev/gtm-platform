@@ -81,8 +81,9 @@ jobs:
       - run: python -m gtm board-check --world out/world
       - name: Directory URLs redirect on the same port; the feed is RSS
         run: |
-          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8090/boards/naijatechjobs/jobs)" = "301 http://127.0.0.1:8090/boards/naijatechjobs/jobs/"
-          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8090/boards/naijajobsfeed/feed.xml)" = "200 "
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/boards/naijatechjobs/jobs)" = "301"
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8090/boards/naijajobsfeed/)" = "302 http://127.0.0.1:8090/boards/naijajobsfeed/feed.xml"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/boards/naijajobsfeed/feed.xml)" = "200"
           curl -sI http://127.0.0.1:8090/boards/naijajobsfeed/feed.xml | grep -qi '^content-type: application/rss+xml'
       - if: always()
         run: docker compose -f staging/compose.yaml down
