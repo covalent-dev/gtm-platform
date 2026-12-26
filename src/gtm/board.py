@@ -95,36 +95,44 @@ def check(world: Path, origin: str | None = None, timeout: float = 5.0) -> Repor
         return parts.path or "/"
 
     fetch("/robots.txt")
-    feed = fetch("/feed/feed.xml")
-    if feed is not None:
-        try:
-            items = ET.fromstring(feed).findall("./channel/item")
-        except ET.ParseError as error:
-            report.problems.append(f"/feed/feed.xml: not XML ({error})")
-            items = []
-        report.feed_items = len(items)
-        for item in items:
-            path = local_path(item.findtext("link") or "", "/feed/feed.xml")
-            if path:
-                fetch(path)
-    listing = fetch("/jsonld/jobs/")
-    if listing is not None:
+    for board in scenario["boards"]:
+        if board["connector"] == "feed":
+            feed_path = f"{board['path']}/feed.xml"
+            feed = fetch(feed_path)
+            if feed is None:
+                continue
+            try:
+                items = ET.fromstring(feed).findall("./channel/item")
+            except ET.ParseError as error:
+                report.problems.append(f"{feed_path}: not XML ({error})")
+                items = []
+            report.feed_items += len(items)
+            for item in items:
+                path = local_path(item.findtext("link") or "", feed_path)
+                if path:
+                    fetch(path)
+            continue
+        listing_path = f"{board['path']}/jobs/"
+        listing = fetch(listing_path)
+        if listing is None:
+            continue
         for href in HREF.findall(listing.decode("utf-8")):
-            path = local_path(href, "/jsonld/jobs/")
-            if path and path.startswith("/jsonld/job/"):
-                body = fetch(path)
-                if body is None:
-                    continue
-                kinds = []
-                for block in JSON_LD.findall(body.decode("utf-8")):
-                    try:
-                        kinds.append(json.loads(block).get("@type"))
-                    except json.JSONDecodeError:
-                        report.problems.append(f"{path}: a JSON-LD block is not JSON")
-                if "JobPosting" in kinds:
-                    report.postings += 1
-                else:
-                    report.problems.append(f"{path}: no JobPosting block")
+            path = local_path(href, listing_path)
+            if not path or "/job/" not in path:
+                continue
+            body = fetch(path)
+            if body is None:
+                continue
+            kinds = []
+            for block in JSON_LD.findall(body.decode("utf-8")):
+                try:
+                    kinds.append(json.loads(block).get("@type"))
+                except json.JSONDecodeError:
+                    report.problems.append(f"{path}: a JSON-LD block is not JSON")
+            if "JobPosting" in kinds:
+                report.postings += 1
+            else:
+                report.problems.append(f"{path}: no JobPosting block")
     for name in manifest["files"]:
         if name.startswith("site/"):
             rel = name.removeprefix("site")

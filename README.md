@@ -10,10 +10,11 @@ a CRM handoff and outreach scheduler ([crm-ops](https://github.com/covalent-ai-d
 CRM (Twenty). This repo holds what is needed to run that whole pipeline end to end **without touching
 production and without a single real name, address or number**.
 
-Status (2026-12-03): working. The staging stack runs on the VPS beside production, always on, and `gtm demo` takes
-the synthetic world through the whole pipeline (collect, gates, classification, review, research, handoff to Twenty,
-the nightly's contact step, scheduled sends through Mailpit, an injected reply and bounce, stepped to day 21) and
-asserts every checkpoint; the timeline report is the evidence. The public demo is open and read-only at
+Status (2026-12-26): working. The staging stack runs on the VPS beside production, always on, and `gtm demo` takes
+the synthetic world through the whole pipeline (collect from twelve boards, gates, classification, review, research,
+handoff to Twenty, the nightly's contact step, and 60 sends through Mailpit over three weeks with replies,
+auto-replies and bounces), then writes the world's record into the database — 45 days of runs and the dates each
+posting, verdict and send happened on — and asserts every checkpoint; the timeline report is the evidence. The public demo is open and read-only at
 `https://staging.covalent-ai.dev` (COV-114). The docs are in `docs/`: system definition, architecture diagram,
 operating metrics and reliability lessons.
 
@@ -22,7 +23,7 @@ operating metrics and reliability lessons.
 | Path | What | Ticket |
 |---|---|---|
 | `staging/` | The `gtm-staging` Compose project: Twenty, LeadPipe's Postgres, Mailpit, the demo board's port, and Prometheus and Grafana for the demo ([docs](docs/staging-observability.md)) | B3-2 (COV-24); the board's content B4-2 (COV-28); observability COV-87 |
-| `world/` | The synthetic world generator: companies, postings, contacts, correspondence, edge cases | B4-1 (COV-27) |
+| `world/` | The synthetic world generator and its domain register: twelve boards, ninety companies, 240 postings, contacts, correspondence, outcomes, incidents, edge cases | B4-1 (COV-27); realism COV-227 |
 | `demo/` | The scenario runner `gtm demo` with asserted checkpoints and a timeline report | B4-3 (COV-29) |
 | `src/gtm/` | The Python package behind the generator and the runner | B4-1 and later |
 | `docs/` | System definition, diagram, metrics and reliability notes; `docs/adr/` holds decisions | B5 |

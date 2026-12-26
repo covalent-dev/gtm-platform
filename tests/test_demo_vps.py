@@ -201,8 +201,8 @@ def test_a_faithful_nightly_passes(scenario):
 
 
 def test_nightly_findings(scenario):
-    rows = opportunities(scenario, **{"p01-marula-ledger-backend-python": {"contact_result": "FORM_ONLY", "contact_email": ""},
-                                      "p02-savanna-dispatch-devops": {"stage": "READY"}})
+    rows = opportunities(scenario, **{"p001-marula-ledger-backend-python": {"contact_result": "FORM_ONLY", "contact_email": ""},
+                                      "p002-savanna-dispatch-devops": {"stage": "READY"}})
     notes = drafts(rows)
     notes[rows[2]["id"]] = ["Contact: x"]
     failed = {n for n, ok, _ in demo.judge_nightly(scenario, researched(scenario), rows, notes, 1, "boom") if not ok}
@@ -216,99 +216,156 @@ def test_nightly_findings(scenario):
 def test_only_clean_roles_with_a_person_and_a_draft_are_approved(scenario):
     rows = opportunities(scenario)
     chosen = demo.approvals(scenario, researched(scenario), rows, drafts(rows))
-    assert [c["company"] for c in chosen] == ["marula-ledger", "savanna-dispatch", "zambezi-mobility", "cowrie-pay", "acacia-learning"]
+    eligible = {p["company"] for p in scenario["postings"]
+                if p["key"] in researched(scenario) and p["kind"] in ("clean", "cross_board_duplicate", "org_variant")
+                and demo.company_of(scenario, p["company"])["contact_email"]}
+    assert {c["company"] for c in chosen} == eligible and len(chosen) == len(eligible)
     assert demo.approvals(scenario, researched(scenario), rows, {}) == []  # no Draft note, nothing to approve
 
 
 def test_injections_are_due_on_their_own_day_and_only_once(scenario, world):
     injections = json.loads((world / "fixtures/injections.json").read_text())
-    sent = {"marula-ledger": dt.datetime(2026, 11, 3, 14, 16, tzinfo=UTC), "cowrie-pay": dt.datetime(2026, 11, 3, 14, 41, tzinfo=UTC)}
+    mine = sorted(injections, key=lambda i: (i["after_send_days"], i["company"]))[0]
+    company = mine["company"]
+    sent = {company: dt.datetime(2026, 11, 3, 14, 16, tzinfo=UTC)}
     day = lambda d, h: dt.datetime(2026, 11, d, h, 0, tzinfo=CENTRAL)  # noqa: E731
-    assert demo.due_injections(injections, sent, set(), day(4, 12)) == []
-    due = demo.due_injections(injections, sent, set(), day(5, 12))
-    assert [(i["company"], at.astimezone(CENTRAL).day, at.astimezone(CENTRAL).hour) for _, i, at in due] == [("marula-ledger", 5, 10)]
+    assert demo.due_injections(injections, sent, set(), day(3, 12)) == []
+    due = demo.due_injections(injections, sent, set(), day(3 + mine["after_send_days"] + 1, 12))
+    assert [i["company"] for _, i, _ in due] == [company]
+    assert [at.astimezone(CENTRAL).hour for _, _, at in due] == [demo.INJECTION_HOUR]
     index = due[0][0]
-    assert demo.due_injections(injections, sent, {index}, day(5, 12)) == []
-    assert [i["company"] for _, i, _ in demo.due_injections(injections, sent, {index}, day(30, 12))] == ["cowrie-pay"]
+    assert demo.due_injections(injections, sent, {index}, day(3 + mine["after_send_days"] + 1, 12)) == []
+    assert demo.due_injections(injections, sent, {index}, day(30, 12)) == []
 
 
-def mailbox(day_sent=3):
-    """What Mailpit holds after the five sends and the four injections of the world."""
+def other_researched(scenario):
+    """A researched company other than the ones the timeline names, for the fifth send."""
+
+    named = {"marula-ledger", "savanna-dispatch", "cowrie-pay", "acacia-learning"}
+    return next(p["company"] for p in scenario["postings"] if p["researched"] and p["company"] not in named)
+
+
+def address(scenario, company_key):
+    """The address the sends job writes to for a company: the person the world gives it."""
+
+    company = demo.company_of(scenario, company_key)
+    return (company["contact_email"] or company["inbox"] or f"hello@{company['domain']}").lower()
+
+
+def mailbox(scenario, chosen, cast, injections):
+    """What Mailpit holds after the demo's sends and its scripted replies: a send to every company the demo
+    approved, then one inbound message for every injection the world scripts at one of them."""
 
     def at(d, h, m=0):
         return dt.datetime(2026, 11, d, h, m, tzinfo=CENTRAL).astimezone(UTC)
 
     box = "samuel.takata@covalent-ai.dev"
-    return [
-        {"from": box, "to": "adaeze.dlamini@marula-ledger.example", "subject": "Python contract", "at": at(3, 8, 16), "text": ""},
-        {"from": box, "to": "tendai.sithole@savanna-dispatch.example", "subject": "DevOps contract", "at": at(3, 8, 41), "text": ""},
-        {"from": box, "to": "yaa.moyo@cowrie-pay.example", "subject": "Payments API", "at": at(3, 9, 6), "text": ""},
-        {"from": box, "to": "chidi.abara@acacia-learning.example", "subject": "Backend", "at": at(3, 9, 31), "text": ""},
-        {"from": box, "to": "kofi.abara@zambezi-mobility.example", "subject": "Flutter", "at": at(3, 9, 56), "text": ""},
-        {"from": "Mail Delivery System <mailer-daemon@acacia-learning.example>".split("<")[1].rstrip(">"), "to": box,
-         "subject": "Undelivered Mail Returned to Sender: Backend", "at": at(4, 10),
-         "text": "The recipient address chidi.abara@acacia-learning.example could not be found"},
-        {"from": "tendai.sithole@savanna-dispatch.example", "to": box, "subject": "Automatic reply: DevOps contract", "at": at(4, 10), "text": ""},
-        {"from": "adaeze.dlamini@marula-ledger.example", "to": box, "subject": "Re: Python contract", "at": at(5, 10), "text": ""},
-        {"from": "yaa.moyo@cowrie-pay.example", "to": box, "subject": "Re: Payments API", "at": at(9, 10), "text": ""},
-    ]
+    approved = [c["company"] for c in chosen]
+    out = []
+    for index, company in enumerate(approved):
+        out.append({"from": box, "to": address(scenario, company), "subject": f"Role {index}",
+                    "at": at(3, 8, 16 + index), "text": ""})
+    for injection in injections:
+        company = injection["company"]
+        if company not in approved:
+            continue
+        target = address(scenario, company)
+        moment = at(3 + injection["after_send_days"], 10)
+        if injection["kind"] == "bounce":
+            out.append({"from": "mailer-daemon@" + target.split("@")[1], "to": box,
+                        "subject": injection["subject_prefix"] + "Role", "at": moment,
+                        "text": f"The recipient address {target} could not be found"})
+        else:
+            out.append({"from": target, "to": box, "subject": injection["subject_prefix"] + "Role",
+                        "at": moment, "text": ""})
+    return out
 
 
-def timeline(scenario):
+def cast_of(scenario, world):
+    """Four companies the demo emails, one per outcome the world scripted: reply, auto-reply, reply, bounce."""
+
     rows = opportunities(scenario)
     chosen = demo.approvals(scenario, researched(scenario), rows, drafts(rows))
-    events = demo.build_timeline(scenario, dt.date(2026, 11, 2), {c["company"]: c["address"] for c in chosen}, mailbox())
-    return rows, chosen, events
+    injections = [i for i in json.loads((world / "fixtures/injections.json").read_text())]
+    approved = [c["company"] for c in chosen]
+    cast, used = [], set()
+    for kind in ("reply", "auto_reply", "reply", "bounce"):
+        company = next((i["company"] for i in injections
+                        if i["kind"] == kind and i["company"] in approved and i["company"] not in used), None)
+        assert company, f"no approved company gets a {kind}"
+        used.add(company)
+        cast.append((company, kind))
+    return rows, chosen, cast, injections
 
 
-def test_the_timeline_names_the_send_and_the_reply_by_day(scenario):
-    _, _, events = timeline(scenario)
-    assert [(e["kind"], e["company"], e["day"]) for e in events if e["company"] == "marula-ledger"] == [("sent", "marula-ledger", 1), ("reply", "marula-ledger", 3)]
+def timeline(scenario, world):
+    rows, chosen, cast, injections = cast_of(scenario, world)
+    events = demo.build_timeline(scenario, dt.date(2026, 11, 2), {c["company"]: c["address"] for c in chosen},
+                                 mailbox(scenario, chosen, cast, injections))
+    return rows, chosen, events, cast, injections
+
+
+def test_the_timeline_names_the_send_and_the_reply_by_day(scenario, world):
+    _, chosen, events, cast, _ = timeline(scenario, world)
+    replied = cast[0][0]
+    assert [(e["kind"], e["company"], e["day"]) for e in events if e["company"] == replied] == [
+        ("sent", replied, 1), ("reply", replied, 2)]
     kinds = {(e["company"], e["kind"]) for e in events}
-    assert ("acacia-learning", "bounce") in kinds and ("savanna-dispatch", "auto-reply") in kinds and ("cowrie-pay", "reply") in kinds
+    assert (cast[3][0], "bounce") in kinds and (cast[1][0], "auto-reply") in kinds
+    assert kinds >= {(c["company"], "sent") for c in chosen}
     lines = demo.timeline_lines(events)
-    assert lines[0].startswith("day  1  2026-11-03 08:16 CT  sent       marula-ledger") and all("CT" in line for line in lines)
+    assert lines[0].startswith("day  1  2026-11-03 08:16 CT") and all("CT" in line for line in lines)
 
 
-def final_state(rows, chosen):
+def final_state(scenario, rows, chosen, injections):
+    """The state the sends job leaves behind: every opportunity Sent, and each injection's own mark on it."""
+
     by_company = {c["company"]: c["id"] for c in chosen}
     later = {r["id"]: dict(r) for r in rows}
     notes = {r["id"]: ["Draft: conversion-v1"] for r in rows}
-    for company, stage, reply_type, extra in (("marula-ledger", "REPLIED", "NONE", "Reply from A, 2026-11-05"),
-                                              ("savanna-dispatch", "SENT", "NONE", "Auto-reply from T, 2026-11-04"),
-                                              ("cowrie-pay", "REPLIED", "NONE", "Reply from Y, 2026-11-09"),
-                                              ("acacia-learning", "SENT", "BOUNCED", "Bounced: chidi.abara@acacia-learning.example"),
-                                              ("zambezi-mobility", "SENT", "NONE", None)):
-        o = later[by_company[company]]
-        o.update(stage=stage, reply_type=reply_type)
-        notes[o["id"]] += ["Sent: email to X, 2026-11-03"] + ([extra] if extra else [])
+    for company, opportunity_id in by_company.items():
+        later[opportunity_id].update(stage="SENT", reply_type="NONE")
+        notes[opportunity_id].append("Sent: email to X, 2026-11-03")
+    for injection in injections:
+        opportunity_id = by_company.get(injection["company"])
+        if not opportunity_id:
+            continue
+        if injection["kind"] == "reply":
+            later[opportunity_id].update(stage="REPLIED", reply_type="NONE")
+            notes[opportunity_id].append("Reply from A, 2026-11-04")
+        elif injection["kind"] == "auto_reply":
+            notes[opportunity_id].append("Auto-reply from T, 2026-11-04")
+        elif injection["kind"] == "bounce":
+            later[opportunity_id].update(reply_type="BOUNCED")
+            notes[opportunity_id].append(f"Bounced: {address(scenario, injection['company'])}")
     return list(later.values()), notes
 
 
 def test_the_send_and_every_reply_are_judged_on_the_timeline_and_in_twenty(scenario, world):
-    rows, chosen, events = timeline(scenario)
-    injections = json.loads((world / "fixtures/injections.json").read_text())
-    after, notes = final_state(rows, chosen)
+    rows, chosen, events, cast, injections = timeline(scenario, world)
+    after, notes = final_state(scenario, rows, chosen, injections)
     judged = demo.judge_sends(chosen, injections, dt.date(2026, 11, 2), after, notes, events, [])
     assert all(ok for _, ok, _ in judged), [j for j in judged if not j[1]]
     names = [n for n, _, _ in judged]
-    assert "the send to marula-ledger is on the timeline, once" in names
-    assert "the reply from marula-ledger is on the timeline, 2 day(s) after the send" in names
+    assert f"the send to {cast[0][0]} is on the timeline, once" in names
+    assert f"the reply from {cast[0][0]} is on the timeline, 1 day(s) after the send" in names
 
 
 def test_a_missing_reply_a_double_send_and_a_wrong_stage_are_findings(scenario, world):
-    rows, chosen, events = timeline(scenario)
-    injections = json.loads((world / "fixtures/injections.json").read_text())
-    after, notes = final_state(rows, chosen)
-    events = [e for e in events if not (e["company"] == "marula-ledger" and e["kind"] == "reply")]
-    events.append(dict(next(e for e in events if e["company"] == "zambezi-mobility"), day=4))  # sent twice
-    cowrie = next(o for o in after if "Cowrie" in o["name"])
-    cowrie["stage"] = "SENT"
+    rows, chosen, events, cast, injections = timeline(scenario, world)
+    after, notes = final_state(scenario, rows, chosen, injections)
+    replied = cast[0][0]
+    events = [e for e in events if not (e["company"] == replied and e["kind"] == "reply")]
+    events.append(dict(next(e for e in events if e["company"] == cast[3][0]), day=4))  # sent twice
+    replied_injection = next(i for i in injections if i["kind"] == "reply")
+    wrong = next(o for o in after if o["id"] == next(c["id"] for c in chosen
+                                                     if c["company"] == replied_injection["company"]))
+    wrong["stage"] = "SENT"
     failed = {n for n, ok, _ in demo.judge_sends(chosen, injections, dt.date(2026, 11, 2), after, notes, events, ["Run failed: x"]) if not ok}
     assert failed == {"the sends job ran every tick without a failure line",
-                      "the reply from marula-ledger is on the timeline, 2 day(s) after the send",
-                      "the send to zambezi-mobility is on the timeline, once",
-                      "Twenty shows it: cowrie-pay is REPLIED, with a 'Reply from' note"}
+                      f"the reply from {replied} is on the timeline, 1 day(s) after the send",
+                      f"the send to {cast[3][0]} is on the timeline, once",
+                      f"Twenty shows it: {replied_injection['company']} is REPLIED, with a 'Reply from' note"}
 
 
 def test_agent_fixtures_are_staged_under_the_names_crm_ops_looks_for(scenario, world, tmp_path):
@@ -317,9 +374,10 @@ def test_agent_fixtures_are_staged_under_the_names_crm_ops_looks_for(scenario, w
     marula = next(o for o in rows if "Marula" in o["name"])
     assert f"contact/contact-{marula['engagement']}" in staged and f"followup/follow-up-{marula['id'][:8]}" in staged
     entry = json.loads((tmp_path / "contact" / f"contact-{marula['engagement']}.json").read_text())["entry"]
-    assert entry["person"]["first"] == "Adaeze" and entry["draft"]["title"] == "Draft: conversion-v1 (to Adaeze)"
-    harmattan = next(o for o in rows if "Harmattan" in o["name"] or "harmattan" in o["name"].lower())
-    assert (tmp_path / "call" / f"call-{harmattan['id'][:8]}.json").is_file()
+    first = demo.company_of(scenario, "marula-ledger")["contact_email"].split("@")[0].split(".")[0].title()
+    assert entry["person"]["first"] == first and entry["draft"]["title"] == f"Draft: conversion-v1 (to {first})"
+    with_phone = next(o for o in rows if demo.company_of(scenario, demo.posting_for(scenario, o["name"])["company"])["phone"])
+    assert (tmp_path / "call" / f"call-{with_phone['id'][:8]}.json").is_file()
 
 
 def test_the_reply_stand_in_follows_the_sends_jobs_contract():
@@ -409,7 +467,7 @@ def test_the_staging_profile_is_built_from_the_host_and_never_from_production(wo
     crm = tmp_path / "crm"
     (crm / "nightly").mkdir(parents=True)
     (crm / "nightly/nightly.toml").write_text("cap = 3  # x\ncall_pool = 3\nmanual_contacts = 5\n")
-    (crm / "nightly/sends.toml").write_text("paused = false\n")
+    (crm / "nightly/sends.toml").write_text("paused = false\nfollow_ups_auto = true\npause_bounce_min = 3\n")
     r = runner(world, tmp_path, lambda *a, **k: Proc(0), crm_ops_dir=crm)
     r.out.mkdir(parents=True)
     r.write_crm_config()
@@ -441,7 +499,7 @@ def test_the_night_is_run_again_until_every_opportunity_has_its_contact(world, s
     (crm / "nightly").mkdir(parents=True)
     (crm / "nightly/nightly.py").write_text("")
     (crm / "nightly/nightly.toml").write_text("cap = 3\ncall_pool = 3\n")
-    (crm / "nightly/sends.toml").write_text("paused = false\n")
+    (crm / "nightly/sends.toml").write_text("paused = false\nfollow_ups_auto = true\npause_bounce_min = 3\n")
     clocks = []
 
     def fake(args, **kw):
@@ -451,7 +509,7 @@ def test_the_night_is_run_again_until_every_opportunity_has_its_contact(world, s
     r = runner(world, tmp_path, fake, crm_ops_dir=crm)
     r.out.mkdir(parents=True)
     blank = opportunities(scenario, **{k: {"contact_result": ""} for k in researched(scenario)})
-    states = iter([blank, opportunities(scenario, **{"p01-marula-ledger-backend-python": {"contact_result": ""}}), opportunities(scenario)])
+    states = iter([blank, opportunities(scenario, **{"p001-marula-ledger-backend-python": {"contact_result": ""}}), opportunities(scenario)])
     seen = {"now": opportunities(scenario, **{k: {"contact_result": ""} for k in researched(scenario)})}
 
     def read():
@@ -477,9 +535,11 @@ def test_the_contact_draft_is_made_sendable_by_the_sends_jobs_own_parser(scenari
     marula = next(o for o in rows if "Marula" in o["name"])
     text = json.loads((tmp_path / "contact" / f"contact-{marula['engagement']}.json").read_text())["entry"]["draft"]["markdown"]
     head, body, tail = text.split("\n---\n", 2)
-    assert "**Variant:** `conversion-v1`" in head and "**Goes by:** Email: adaeze.dlamini@marula-ledger.example" in head
-    assert "**Subject:** Backend Engineer (Python), 6-month contract: a bounded way to start" in head
-    assert body.strip().startswith("Hi Adaeze,") and "<name>" not in body and "Before sending" in tail
+    posting = demo.posting_for(scenario, marula["name"])
+    assert "**Variant:** `conversion-v1`" in head and f"**Goes by:** Email: {address(scenario, 'marula-ledger')}" in head
+    assert f"**Subject:** {posting['title']}: a bounded way to start" in head
+    greeting = demo.company_of(scenario, "marula-ledger")["contact_email"].split("@")[0].split(".")[0].title()
+    assert body.strip().startswith(f"Hi {greeting},") and "<name>" not in body and "Before sending" in tail
     already = {"draft": {"title": "Draft: x", "markdown": "**Variant:** `a`\n\n---\n\nHi\n\n---\n\nlater"}}
     assert demo.sendable_draft(already, {"drafts": [{"channel": "email", "variant": "b", "subject": "s"}]}) == already
 
@@ -590,7 +650,7 @@ def test_a_failed_nightly_reports_its_own_failure(world, scenario, tmp_path, mon
     (crm / "nightly").mkdir(parents=True)
     (crm / "nightly/nightly.py").write_text("")
     (crm / "nightly/nightly.toml").write_text("cap = 3\ncall_pool = 3\n")
-    (crm / "nightly/sends.toml").write_text("paused = false\n")
+    (crm / "nightly/sends.toml").write_text("paused = false\nfollow_ups_auto = true\npause_bounce_min = 3\n")
     r = runner(world, tmp_path, lambda args, **kw: Proc(1, "", "Traceback\nProfileError: the staging profile refused: x"), crm_ops_dir=crm)
     r.out.mkdir(parents=True)
     monkeypatch.setattr(r, "opportunities", lambda: opportunities(scenario))

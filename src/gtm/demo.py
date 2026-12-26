@@ -82,18 +82,24 @@ def base_env() -> dict[str, str]:
 #: otherwise offer the nightly postings the world has no research answer for (Kilimani Mutual's corrected role: finding
 #: in the PR). What the nightly does here is the contact step and the drafts for the handed-off opportunities.
 NIGHTLY_OVERRIDES: dict[str, int] = {"cap": 0, "call_pool": 0}
+#: The sends job's own rules for the demo: a follow-up does not wait for a tick (the demo has no owner at the keyboard
+#: on day 12), and the three bounces the world injects come from one bad day of addresses rather than a drifting list,
+#: so the pause rule is lifted. Everything else (working hours, slots, the per-mailbox pace) is crm-ops's own.
+SENDS_OVERRIDES: dict[str, int] = {"follow_ups_auto": 1, "pause_bounce_min": 0}
 #: The nightly does its contact step for five opportunities a run (`manual_contacts`), and Twenty refuses an API key more than
 #: 100 requests in 60 s: a night is run again, an hour later on the demo clock and a minute and a bit later on the real one,
 #: until every handed-off opportunity has its contact (at most this many runs). A contact a rate limit refuses is never retried.
-NIGHTLY_RUNS = 4
+NIGHTLY_RUNS = 6
 NIGHTLY_PAUSE = 70  # seconds of real time between runs
 PASS, FAIL, BLOCKED = "pass", "fail", "blocked"
-STEPS = ("reset", "board", "collect", "funnel", "classify", "review", "research", "handoff", "nightly", "sends", "observe")
+STEPS = ("reset", "board", "collect", "funnel", "classify", "review", "research", "handoff", "nightly", "sends",
+         "record", "observe")
 #: The compose project's containers: Twenty (4), LeadPipe's database, Mailpit, the demo board, and the observability three.
 STAGING_CONTAINERS = 10
 #: What each step changes, so the runner refreshes only those sections of the observability snapshot after it.
 SECTIONS_AFTER = {"collect": ("collect",), "funnel": ("collect", "funnel"), "classify": ("funnel",), "review": ("funnel",),
                   "research": ("funnel", "research"), "handoff": ("research", "handoff"), "nightly": ("handoff",),
+                  "record": ("collect", "funnel", "research", "handoff", "sends"),
                   "sends": ("handoff", "mail")}
 #: How long step_observe waits for an alert to fire: the bounce is already in Mailpit; the stalled job takes STALL_FACTOR
 #: missed intervals of the sends job to be noticed, after the last tick.
@@ -139,18 +145,31 @@ def postings_of(scenario: dict, kind: str) -> list[dict]:
     return [p for p in scenario["postings"] if p["kind"] == kind]
 
 
+def uid(title: str, company: str | None) -> tuple[str, str]:
+    """How a posting is matched to a database row: its title and the employer as the board printed it.
+
+    A title alone is not enough in a world of ninety studios ("Data Engineer, fixed-term contract" is two
+    different jobs at two different companies), and the canonical row holds exactly this pair."""
+
+    return (title, (company or "").strip())
+
+
+def uids_of(scenario: dict) -> dict[str, tuple[str, str]]:
+    return {p["key"]: uid(p["title"], p["board_company_label"]) for p in scenario["postings"]}
+
+
 def judge_collection(scenario: dict, rows: list[dict]) -> list[tuple[str, bool, str]]:
     """`rows`: canonical postings {title, company, company_domain}."""
 
-    titles = [r["title"] for r in rows]
+    seen = [uid(r["title"], r.get("company")) for r in rows]
     expected = len(scenario["postings"]) - len(postings_of(scenario, "non_tech"))
     out = [("every posting but the non-tech one is collected, once", len(rows) == expected,
             f"{len(rows)} canonical postings; the world has {len(scenario['postings'])}, expected {expected}")]
     for p in postings_of(scenario, "cross_board_duplicate"):
-        n = titles.count(p["title"])
+        n = seen.count(uids_of(scenario)[p["key"]])
         out.append((f"the cross-board duplicate is one posting ({p['key']})", n == 1, f"{n} canonical row(s)"))
     for p in postings_of(scenario, "non_tech"):
-        n = titles.count(p["title"])
+        n = seen.count(uids_of(scenario)[p["key"]])
         out.append((f"the non-tech posting is dropped at collection ({p['key']})", n == 0, f"{n} canonical row(s)"))
     host = scenario["origin"].split("//", 1)[-1].split(":")[0]
     on_host = [r["title"] for r in rows if host in {(r.get("company_domain") or ""), (r.get("company") or "")}]
@@ -162,22 +181,24 @@ def judge_collection(scenario: dict, rows: list[dict]) -> list[tuple[str, bool, 
 def judge_funnel(scenario: dict, rows: list[dict]) -> list[tuple[str, bool, str]]:
     """`rows`: opportunities {title, org, status, bucket, failed_gates}, after backfill and gates."""
 
-    by_title = {r["title"]: r for r in rows}
+    by_title = {uid(r["title"], r.get("company")): r for r in rows}
+    keys = uids_of(scenario)
     out = []
     variants = postings_of(scenario, "org_variant")
     if variants:
-        orgs = {by_title[p["title"]]["org"] for p in variants if p["title"] in by_title}
+        orgs = {by_title[keys[p["key"]]]["org"] for p in variants if keys[p["key"]] in by_title}
         labels = {p["board_company_label"] for p in variants}
         out.append(("both spellings of one company are one organization, named by one of them",
-                    len(orgs) == 1 and orgs <= labels and len([p for p in variants if p["title"] in by_title]) == len(variants),
+                    len(orgs) == 1 and orgs <= labels
+                    and len([p for p in variants if keys[p["key"]] in by_title]) == len(variants),
                     " / ".join(sorted(p["board_company_label"] for p in variants)) + f" -> {sorted(orgs)}"))
     for p in postings_of(scenario, "incomplete"):
-        row = by_title.get(p["title"])
+        row = by_title.get(keys[p["key"]])
         out.append((f"the posting with no employer waits for review ({p['key']})",
                     bool(row) and row["status"] == "needs_review",
                     f"status {row['status']}, organization {row['org']!r}" if row else "not in the funnel"))
     for p in postings_of(scenario, "on_site"):
-        row = by_title.get(p["title"])
+        row = by_title.get(keys[p["key"]])
         # rejected by that gate in particular: a rejection for some other reason is not what the world claims
         stopped = bool(row) and row["status"] == "rejected" and CLEARANCE_GATE in row["failed_gates"].split(",")
         out.append((f"the on-site role is stopped by the clearance gate ({p['key']})", stopped,
@@ -189,7 +210,8 @@ def judge_classification(scenario: dict, rows: list[dict], errors: list[str]) ->
     """Judged on the latest current model assessment (`llm_bucket`: tier 2 where triage sent it deeper, else tier
     1), not `opportunities.bucket`, which tier 0 already writes: a classify that did nothing must not pass."""
 
-    by_title = {r["title"]: r for r in rows}
+    keys = uids_of(scenario)
+    by_title = {uid(r["title"], r.get("company")): r for r in rows}
     survivors = [r for r in rows if r["status"] != "rejected" and not r["failed_gates"]]
     missing = [r["title"] for r in survivors if not r["llm_bucket"] or r["llm_error"]]
     out = [("every gate survivor has a model assessment from a recorded fixture, without error",
@@ -197,12 +219,12 @@ def judge_classification(scenario: dict, rows: list[dict], errors: list[str]) ->
             (f"{len(missing)} of {len(survivors)} without one: {', '.join(missing[:3])}" if missing
              else f"{len(survivors)} assessed") + (f"; replay errors: {'; '.join(errors[:2])}" if errors else ""))]
     for p in postings_of(scenario, "salaried"):
-        row = by_title.get(p["title"])
+        row = by_title.get(keys[p["key"]])
         out.append((f"the permanent role is not pitched as a contract ({p['key']})",
                     bool(row) and bool(row["llm_bucket"]) and row["llm_bucket"] != "explicit_contract",
                     f"model bucket {row['llm_bucket'] or 'none'}" if row else "missing"))
     for p in postings_of(scenario, "clean"):
-        row = by_title.get(p["title"])
+        row = by_title.get(keys[p["key"]])
         out.append((f"a clean contract role is a contract ({p['key']})",
                     bool(row) and row["llm_bucket"] == "explicit_contract",
                     f"model bucket {row['llm_bucket'] or 'none'}" if row else "missing"))
@@ -216,11 +238,11 @@ def judge_reviews(scenario: dict, planned: list[dict], rows: list[dict]) -> list
     """`planned`: fixtures/reviews.json. `rows`: opportunity_reviews {title, reviewer, verdict, corrected_bucket,
     is_gold} as stored."""
 
-    titles = {p["key"]: p["title"] for p in scenario["postings"]}
+    keys = uids_of(scenario)
     out = []
     for item in planned:
-        want, title = item["review"], titles[item["posting"]]
-        mine = [r for r in rows if r["title"] == title]
+        want = item["review"]
+        mine = [r for r in rows if uid(r["title"], r.get("company")) == keys[item["posting"]]]
         ok = (len(mine) == 1 and mine[0]["reviewer"] == "taxman-bulk" and mine[0]["verdict"] == want["verdict"]
               and (mine[0]["corrected_bucket"] or None) == want.get("corrected_bucket"))
         out.append((f"review of {item['posting']}: {want['verdict']}"
@@ -235,19 +257,19 @@ def judge_research(scenario: dict, researched: list[str], recommended: dict[str,
     """`researched`: keys with a research fixture. `recommended`: key -> the fixture's recommendation.
     `rows`: engagements {title, stage_key, status, recommendation, accepted}."""
 
-    titles = {p["key"]: p["title"] for p in scenario["postings"]}
-    by_title: dict[str, list[dict]] = {}
+    keys = uids_of(scenario)
+    by_title: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
-        by_title.setdefault(r["title"], []).append(r)
+        by_title.setdefault(uid(r["title"], r.get("company")), []).append(r)
     out = []
     for key in researched:
-        mine = by_title.get(titles[key], [])
+        mine = by_title.get(keys[key], [])
         ok = (len(mine) == 1 and mine[0]["stage_key"] == "lead.researched" and mine[0]["status"] == "active"
               and mine[0]["accepted"] and mine[0]["recommendation"] == recommended[key])
         out.append((f"{key} is researched, accepted and {recommended[key]}", ok,
                     f"{len(mine)} engagement(s)" + (f", {mine[0]['stage_key']}, {mine[0]['status']}, accepted {mine[0]['accepted']}, "
                                                     f"{mine[0]['recommendation']}" if mine else "")))
-    stray = [p["key"] for p in scenario["postings"] if p["key"] not in researched and titles[p["key"]] in by_title]
+    stray = [p["key"] for p in scenario["postings"] if p["key"] not in researched and keys[p["key"]] in by_title]
     out.append(("no posting without a research fixture became an engagement (gated, corrected or rejected ones stay out)",
                 not stray, ", ".join(stray) or "none"))
     return out
@@ -303,10 +325,15 @@ def opportunity_view(row: dict) -> dict:
 
 
 def posting_for(scenario: dict, name: str) -> dict | None:
-    """The posting an opportunity is for: the one whose title the opportunity's name carries (the longest wins)."""
+    """The posting an opportunity is for: its title and its employer are both in the name.
 
+    A title alone is ambiguous once ninety studios publish ("Data Engineer, fixed-term contract" is two jobs at
+    two companies), so the employer in the name is what tells them apart; the longest title breaks a tie."""
+
+    companies = {c["key"]: c["name"] for c in scenario["companies"]}
     found = [p for p in scenario["postings"] if p["title"] in name]
-    return max(found, key=lambda p: len(p["title"]), default=None)
+    named = [p for p in found if companies.get(p["company"], "") in name]
+    return max(named or found, key=lambda p: len(p["title"]), default=None)
 
 
 def company_of(scenario: dict, key: str) -> dict:
@@ -354,10 +381,13 @@ def approvals(scenario: dict, researched: list[str], opps: list[dict], notes: di
     chosen = []
     for o in opps:
         posting = posting_for(scenario, o["name"])
-        if (posting and posting["key"] in researched and posting["kind"] == "clean" and o["stage"] == "RESEARCHED"
+        if (posting and posting["key"] in researched
+                and posting["kind"] in ("clean", "cross_board_duplicate", "org_variant")
+                and o["stage"] == "RESEARCHED"
                 and o["contact_result"] == "PERSON_EMAIL" and o["contact_email"]
                 and any(t.startswith("Draft:") for t in notes.get(o["id"], []))):
-            chosen.append({**o, "key": posting["key"], "company": posting["company"], "address": o["contact_email"]})
+            chosen.append({**o, "key": posting["key"], "company": posting["company"],
+                           "kind": posting["kind"], "address": o["contact_email"]})
     return sorted(chosen, key=lambda c: c["key"])
 
 
@@ -778,16 +808,19 @@ class Runner:
 
     def step_collect(self) -> bool:
         started = time.monotonic()
-        ran = [self.leadpipe("run", "--source", source).returncode == 0 for source in ("demo-feed", "demo-jsonld")]
+        boards = [b["key"] for b in self.scenario["boards"]]
+        ran = [self.leadpipe("run", "--source", source).returncode == 0 for source in boards]
         rows = self.sql("select title, coalesce(company, '') as company, coalesce(company_domain, '') as company_domain "
                         "from canonical_postings")
-        self.record("collect", [("both demo sources run", all(ran), f"{sum(ran)} of 2 succeeded")]
+        self.record("collect", [(f"all {len(boards)} boards run", all(ran),
+                                 f"{sum(ran)} of {len(boards)} succeeded")]
                     + judge_collection(self.scenario, rows), time.monotonic() - started)
         return all(ran)
 
     def funnel_rows(self) -> list[dict]:
         return self.sql(
-            "select c.title, coalesce(org.name, '') as org, o.status, coalesce(o.bucket, '') as bucket, "
+            "select c.title, coalesce(c.company, '') as company, coalesce(org.name, '') as org, o.status, "
+            "coalesce(o.bucket, '') as bucket, "
             "array_to_string(o.failed_gates, ',') as failed_gates, coalesce(a.bucket, '') as llm_bucket, "
             "coalesce(a.error, '') as llm_error "
             "from opportunities o join canonical_postings c on c.canonical_id = o.canonical_id "
@@ -937,15 +970,17 @@ class Runner:
             self.report.add("review", "LeadPipe's API is running against leadpipe_staging", False, why)
             return False
         planned = json.loads((self.world / "fixtures/reviews.json").read_text(encoding="utf-8"))
-        titles = {p["key"]: p["title"] for p in self.scenario["postings"]}
-        opportunity = {r["title"]: r["opportunity_id"] for r in self.sql(
-            "select c.title, o.opportunity_id from opportunities o join canonical_postings c on c.canonical_id = o.canonical_id")}
+        keys = uids_of(self.scenario)
+        opportunity = {uid(r["title"], r["company"]): r["opportunity_id"] for r in self.sql(
+            "select c.title, coalesce(c.company, '') as company, o.opportunity_id from opportunities o "
+            "join canonical_postings c on c.canonical_id = o.canonical_id")}
         refused = []
         for item in planned:
-            status, answer = self.api("POST", f"/api/opportunities/{opportunity[titles[item['posting']]]}/reviews", item["review"])
+            status, answer = self.api("POST", f"/api/opportunities/{opportunity[keys[item['posting']]]}/reviews", item["review"])
             if status != 201:
                 refused.append(f"{item['posting']}: {status} {answer}")
-        rows = self.sql("select c.title, r.reviewer, r.verdict, r.corrected_bucket, r.is_gold from opportunity_reviews r "
+        rows = self.sql("select c.title, coalesce(c.company, '') as company, r.reviewer, r.verdict, "
+                        "r.corrected_bucket, r.is_gold from opportunity_reviews r "
                         "join opportunities o on o.opportunity_id = r.opportunity_id "
                         "join canonical_postings c on c.canonical_id = o.canonical_id")
         self.record("review", [("every scripted review is accepted by the review API", bool(planned) and not refused,
@@ -961,16 +996,17 @@ class Runner:
         if (why := self.intel_start()):
             self.report.add("research", "LeadPipe's API is running against leadpipe_staging", False, why)
             return False
-        titles = {p["key"]: p["title"] for p in self.scenario["postings"]}
-        canonical = {r["title"]: r["canonical_id"] for r in self.sql("select title, canonical_id from canonical_postings")}
+        keys_map = uids_of(self.scenario)
+        canonical = {uid(r["title"], r["company"]): r["canonical_id"] for r in self.sql(
+            "select title, coalesce(company, '') as company, canonical_id from canonical_postings")}
         keys, recommended, failures = self.researched_keys(), {}, []
         for key in keys:
             fixture = self.world / "fixtures/research" / f"{key}.json"
             recommended[key] = json.loads(fixture.read_text(encoding="utf-8"))["recommendation"]
-            if titles[key] not in canonical:
+            if keys_map[key] not in canonical:
                 failures.append(f"{key}: not collected")
                 continue
-            status, promoted = self.api("POST", f"/api/postings/{canonical[titles[key]]}/promote", {})
+            status, promoted = self.api("POST", f"/api/postings/{canonical[keys_map[key]]}/promote", {})
             engagement = (promoted or {}).get("engagement", {}).get("engagement_id") if status == 201 else None
             if engagement is None:
                 failures.append(f"{key}: promote {status}")
@@ -1115,7 +1151,8 @@ class Runner:
         (self.out / "crm-ops-fixtures").mkdir(exist_ok=True)
         nightly = (self.crm_ops_dir / "nightly/nightly.toml").read_text(encoding="utf-8")
         (root / "nightly.toml").write_text(override_toml(nightly, NIGHTLY_OVERRIDES), encoding="utf-8")
-        (root / "sends.toml").write_text((self.crm_ops_dir / "nightly/sends.toml").read_text(encoding="utf-8"), encoding="utf-8")
+        sends = (self.crm_ops_dir / "nightly/sends.toml").read_text(encoding="utf-8")
+        (root / "sends.toml").write_text(override_toml(sends, SENDS_OVERRIDES), encoding="utf-8")
         domains = {c["domain"]: "valid" for c in self.scenario["companies"]}
         (root / "mx.json").write_text(json.dumps(domains, indent=1), encoding="utf-8")  # the contact step's mail-server check
 
@@ -1268,6 +1305,101 @@ class Runner:
         self.record("sends", judged + judge_sends(chosen, injections, self.day0, after, self.note_titles(after), events, problems[:3]),
                     time.monotonic() - started)
         return not problems
+
+    # --- the record (COV-227): the dates, the outcomes and the incidents ------------------------------------------
+
+    def run_sql(self, script: str) -> None:
+        """A SQL script with `ON_ERROR_STOP`, into the staging database the pipeline just wrote.
+
+        Not `sql()`: that wraps a query in json_agg to get rows back, and this is a script of statements.
+        The transaction is psql's own: a script is one transaction, so a bad statement leaves nothing half-done."""
+
+        if self.vps:
+            command = (f"docker exec -i {shlex.quote(self.vps.db_container)} psql -U leadpipe_staging "
+                       f"-d {LEADPIPE_DB_NAME} -v ON_ERROR_STOP=1 -q -f -")
+            p = self.remote(command, input=script, log=False)
+        else:
+            docker = ["docker", *(["--context", self.docker_context] if self.docker_context else [])]
+            p = self.sh([*docker, "exec", "-i", "gtm-staging-leadpipe-db", "psql", "-U", "leadpipe_staging",
+                         "-d", LEADPIPE_DB_NAME, "-v", "ON_ERROR_STOP=1", "-q", "-f", "-"], input=script)
+        if p.returncode:
+            raise RuntimeError(f"psql failed: {(p.stderr or p.stdout).strip()[-300:]}")
+
+    def step_record(self) -> bool:
+        """Put the world's record into the database: forty five days of dates, and what came back.
+
+        The pipeline has just produced this record in an afternoon. This step dates it where the world says it
+        happened, replaces the day's own run rows with the forty five days of runs, and writes the outcome layer
+        the pipeline keeps in Twenty rather than in LeadPipe (replies, auto-replies, bounces, the calls booked,
+        the follow-up schedule and the second person found at eighteen companies). Then it asserts the record
+        against the world, which is the only place the two are ever compared in the database itself."""
+
+        started = time.monotonic()
+        from .record import Recorder
+
+        day0 = dt.date.fromisoformat(self.day0)
+        try:
+            Recorder(self.world, day0, self.sql, self.run_sql).apply()
+        except Exception as error:
+            self.report.add("record", "the world's record is written into the staging database", False,
+                            f"{type(error).__name__}: {error}", time.monotonic() - started)
+            return False
+
+        world = json.loads((self.world / "scenario.json").read_text(encoding="utf-8"))["counts"]
+        runs = self.sql(
+            "select count(*) as n, count(distinct source_id) as sources, count(distinct started_at::date) as days, "
+            "min(started_at)::date as first, max(started_at)::date as last, "
+            "count(*) filter (where status = 'failed') as failed, "
+            "count(distinct source_id) filter (where status = 'failed') as failing_sources from source_runs")[0]
+        canonical = self.sql(
+            "select count(*) as n, count(distinct first_seen_at::date) as days, "
+            "count(*) filter (where salary_usd_min is not null) as salaried, "
+            "count(*) filter (where salary_usd_min is null) as unpaid, "
+            "count(*) filter (where sighting_count > 1) as multi from canonical_postings")[0]
+        reviews = self.sql(
+            "select count(*) as n, count(*) filter (where verdict = 'correct') as corrections, "
+            "count(*) filter (where is_gold) as gold from opportunity_reviews")[0]
+        engagements = self.sql(
+            "select count(*) as n, count(distinct stage_key) as stages, "
+            "count(*) filter (where status = 'lost') as lost from engagements")[0]
+        events = {row["kind"]: row["n"] for row in self.sql(
+            "select kind, count(*) as n from engagement_events group by 1")}
+        tasks = self.sql("select count(*) as n, count(*) filter (where bucket = 'next') as open from engagement_tasks")[0]
+        incidents = json.loads((self.world / "history/incidents.json").read_text(encoding="utf-8"))
+        judged = [
+            (f"{world['runs']} source runs over 45 days from 12 sources, three of them failing at some point",
+             runs["n"] == world["runs"] and runs["days"] == 45 and runs["sources"] == world["boards"]
+             and runs["failing_sources"] == 3,
+             f"{runs['n']} runs, {runs['sources']} sources, {runs['days']} days "
+             f"({runs['first']} to {runs['last']}), {runs['failed']} failed at {runs['failing_sources']} sources"),
+            ("the postings were first seen across the whole window, not all on one day",
+             canonical["days"] >= 40 and canonical["n"] == 240 - 14,
+             f"{canonical['n']} postings first seen on {canonical['days']} different days"),
+            ("the funnel shows a salary stated and a salary absent",
+             canonical["salaried"] > 0 and canonical["unpaid"] > 0,
+             f"{canonical['salaried']} with a salary, {canonical['unpaid']} without"),
+            ("the cross-board duplicate is one posting with two sightings",
+             canonical["multi"] >= 12,
+             f"{canonical['multi']} postings seen on more than one board"),
+            (f"{world['reviews']} review verdicts with {world['corrections']} corrections, none of them gold",
+             reviews["n"] == world["reviews"] and reviews["corrections"] == world["corrections"] and reviews["gold"] == 0,
+             f"{reviews['n']} verdicts, {reviews['corrections']} corrections, {reviews['gold']} gold"),
+            (f"{world['researched']} engagements carried to an outcome",
+             engagements["n"] == world["researched"],
+             f"{engagements['n']} engagements at {engagements['stages']} stages, {engagements['lost']} lost"),
+            (f"{world['replies']} replies, {world['auto_replies']} auto-replies and {world['bounces']} bounces on the record",
+             events.get("reply") == world["replies"] and events.get("auto-reply") == world["auto_replies"]
+             and events.get("bounce") == world["bounces"],
+             ", ".join(f"{kind}: {n}" for kind, n in sorted(events.items()))),
+            (f"{world['calls_booked']} calls booked, and the follow-up schedule with its close still due",
+             events.get("call") == world["calls_booked"] and tasks["open"] > 0,
+             f"{events.get('call', 0)} call events; {tasks['n']} tasks, {tasks['open']} still next"),
+            (f"{world['incidents']} incidents written up with a cause and a fix",
+             len(incidents) == world["incidents"] and all(i["fix"] and i["cause"] for i in incidents),
+             f"{len(incidents)} incidents, {sum(i['minutes'] for i in incidents)} minutes of impact"),
+        ]
+        self.record("record", judged, time.monotonic() - started)
+        return all(ok for _name, ok, _detail in judged)
 
     # --- observability (COV-87): what the runner pushes while it works, and the step that checks it ---
 

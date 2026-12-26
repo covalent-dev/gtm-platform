@@ -1,4 +1,4 @@
-"""`python -m gtm world --out DIR` writes the synthetic world; `board-check` checks the served demo board; `metrics` writes aggregated operating metrics."""
+"""`python -m gtm world --out DIR` writes the synthetic world; `domains` checks and records the domain register; `board-check` checks the served demo board; `metrics` writes aggregated operating metrics."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .board import check as check_board
 from .world import DEFAULT_DAY0, DEFAULT_ORIGIN, DEFAULT_SEED, build_world, emit_world
+from .world.domains import check_world, register_path, summary, write_register
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,6 +20,13 @@ def main(argv: list[str] | None = None) -> int:
     world.add_argument("--seed", type=int, default=DEFAULT_SEED)
     world.add_argument("--day0", default=DEFAULT_DAY0, help="first day of the scenario, YYYY-MM-DD")
     world.add_argument("--origin", default=DEFAULT_ORIGIN, help="where the demo board is served")
+    world.add_argument("--fallback-example", action="store_true",
+                       help="put every domain back on .example and every phone in a fictional range")
+    domains = commands.add_parser("domains", help="check every domain in a world is unregistered and record it")
+    domains.add_argument("--out", type=Path, default=register_path(), help="the register to write")
+    domains.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    domains.add_argument("--sleep", type=float, default=0.2, help="seconds between lookups")
+    domains.add_argument("--dry-run", action="store_true", help="check but write nothing")
     board = commands.add_parser("board-check", help="check the served demo board against its world")
     board.add_argument("--world", required=True, type=Path, help="the world directory the board serves")
     board.add_argument("--origin", help="where the board answers (default: the world's own origin)")
@@ -50,6 +58,18 @@ def main(argv: list[str] | None = None) -> int:
                               "give this or --sql-result)")
     metrics.add_argument("--date", default=None, help="date to print (default: today)")
     args = parser.parse_args(argv)
+
+    if args.command == "domains":
+        built = build_world(args.seed)
+        checks = check_world(built, sleep=args.sleep)
+        for check in checks:
+            if check.status != "unregistered":
+                print(f"  {check.status:13} {check.domain}  ({check.via}: {check.detail})")
+        if not args.dry_run:
+            written = write_register(built, checks, args.out)
+            print(f"gtm domains: wrote {args.out} ({written} unregistered of {len(checks)})")
+        print(f"gtm domains: {len(checks)} domains, {summary(checks)}")
+        return 0 if all(check.status == "unregistered" for check in checks) else 1
 
     if args.command == "metrics":
         from . import metrics as m
@@ -91,10 +111,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0 if report.ok else 1
 
-    manifest = emit_world(build_world(args.seed, args.day0, args.origin), args.out)
+    manifest = emit_world(build_world(args.seed, args.day0, args.origin, args.fallback_example), args.out)
     print(
         f"gtm world: seed {manifest['seed']}, day 0 {manifest['day0']}: {manifest['companies']} companies, "
-        f"{manifest['postings']} postings ({manifest['listings']} board listings), "
+        f"{manifest['postings']} postings ({manifest['listings']} board listings) on {manifest['boards']} boards, "
+        f"{manifest['kept']} kept, {manifest['sends']} sends, {manifest['runs']} runs; "
         f"{len(manifest['files'])} files in {args.out}; world {manifest['world_sha256'][:12]}"
     )
     return 0

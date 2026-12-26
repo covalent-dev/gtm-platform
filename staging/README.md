@@ -57,8 +57,8 @@ preflight refusals (memory, disk, ports, name clashes, production's collect) and
 ## The demo board (COV-28)
 
 `demo-board` is nginx serving a generated world's `site/` read-only on `127.0.0.1:8090`, the origin the
-generator writes into every link. The two demo sources in the world's `registry/` (`demo-feed` and `demo-jsonld`)
-read it.
+generator writes into every link. The twelve sources in the world's `registry/` — eight job boards, two company
+careers pages and two feeds — read it.
 
 ```bash
 python -m gtm world --out out/world                        # or GTM_WORLD_DIR=<another world>
@@ -73,8 +73,10 @@ registered. COV-22 then refuses any database whose name does not contain `stagin
 ```bash
 LEADPIPE_DATABASE_URL=postgresql+psycopg://leadpipe:leadpipe@127.0.0.1:<port>/leadpipe_staging \
 LEADPIPE_REGISTRY_DIR=$PWD/out/world/registry leadpipe init
-... leadpipe run --source demo-feed && ... leadpipe run --source demo-jsonld
+for source in $(python -c 'import json,sys; print(" ".join(s["source_id"] for s in json.load(open(sys.argv[1]))["sources"]))' out/world/registry/sources.json); do
+  leadpipe run --source "$source"
+done
 ```
 
-Seed 7 gives 16 canonical postings: 17 postings minus the `non_tech` one, with the cross-board duplicate counted
-once. No posting is filed under the board's own host.
+Seed 7 gives 226 canonical postings: 240 on the boards minus the fourteen `non_tech` ones, with each cross-board
+duplicate counted once. No posting is filed under the board's own host.

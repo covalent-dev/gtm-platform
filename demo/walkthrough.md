@@ -9,8 +9,8 @@ is added to it later.
 
 - Run `gtm demo --vps ...` and keep its `out/demo/<stamp>/report.md` open; note the checkpoint count it prints.
 - Browser at 1920x1080, one window, zoom 100%, no bookmarks bar, no other tabs. Dark theme matches the site.
-- Tabs, in order: the demo board's two sources (`https://staging.covalent-ai.dev/jsonld/jobs/` and
-  `https://staging.covalent-ai.dev/feed/feed.xml`; the bare host redirects to `/intel/`), LeadPipe (`https://staging.covalent-ai.dev/intel/`), Twenty
+- Tabs, in order: two of the demo board's twelve sources (`https://staging.covalent-ai.dev/boards/naijatechjobs/jobs/` and
+  `https://staging.covalent-ai.dev/boards/naijajobsfeed/feed.xml`), LeadPipe (`https://staging.covalent-ai.dev/intel/`), Twenty
   (`https://crm-staging.covalent-ai.dev`, signed in with the staging demo login from `/root/staging-demo-credentials`),
   Mailpit (`ssh -L 8025:127.0.0.1:8025 vps`, then `http://127.0.0.1:8025`), the status page
   (`https://staging.covalent-ai.dev/status/`), and the run's `report.md` rendered (any Markdown preview).
@@ -23,14 +23,14 @@ Times are targets; the whole runs about 4 minutes at a normal pace. Say only wha
 
 | # | Time | Screen | Narration (Taxman, in his own words; this is the content to cover) |
 |---|---|---|---|
-| 1 | 0:00-0:20 | The case study page header | What it is: the system I built to find contract work in ordinary job postings and run outreach for my own business. This is a staging copy on a made-up world, same code as production. |
-| 2 | 0:20-0:45 | Demo board: the JSON-LD job list and the feed, both carrying the same posting (Tamarind Grid) | It starts at the boards. The demo world has two boards and 17 postings, written to hit the edge cases: the same job on two boards, a company spelled two ways, an on-site role, a non-tech job, a posting with no employer. |
-| 3 | 0:45-1:30 | LeadPipe, Funnel view: filter to the demo; open the on-site role (Jacaranda), then a clean contract role (Marula Ledger) | Collection keeps one record per job (the Tamarind posting is one row). Eleven rules run before any model: the on-site role stops at the clearance and on-site gate with the reason shown. What passes gets a two-step model classification; here it is replayed from recorded answers, so the demo makes no model call. |
-| 4 | 1:30-2:00 | LeadPipe, Review: the four review verdicts (Kilimani corrected to a salaried role, Okapi to rejected) | I review the sort. A correction is stored and the closest past corrections go into later prompts. Bulk demo reviews are marked so they do not teach the model. |
-| 5 | 2:00-2:35 | LeadPipe, Engagements: open Marula Ledger's research (recommendation, route, catches, drafts) | For the jobs worth acting on, a research run finds the buyer, the way in and the catches. Its answer has to pass a fixed schema before I can accept it. |
+| 1 | 0:00-0:20 | The case study page header | What it is: LeadPipe, the platform Covalent Development runs for outbound: ordinary job postings in, reviewed outreach out. This is a staging copy on a synthetic world, the same code as production. |
+| 2 | 0:20-0:45 | Demo board: a board's job list and a feed, both carrying the same posting (Tamarind Grid) | It starts at the boards. Twelve boards, one studio's market: Nigeria and Ghana. Two hundred and forty postings over six weeks, ninety companies, and the edge cases written in — the same job on two boards, a company spelled two ways, an on-site role, a non-tech job, a posting with no employer. |
+| 3 | 0:45-1:30 | LeadPipe, Funnel view: filter to the demo; open the on-site role (Ikeja Cloud), then a clean contract role (Marula Ledger) | Collection keeps one record per job (the Tamarind posting is one row). Eleven rules run before any model: the on-site role stops at the clearance and on-site gate with the reason shown. 180 of the 240 survive. What passes gets a two-step model classification; here it is replayed from recorded answers, so the demo makes no model call. |
+| 4 | 1:30-2:00 | LeadPipe, Review: the 24 verdicts across six weeks (Ikoyi Mutual corrected to a salaried role, Kola Analytics to rejected) | I review the sort. Twenty four verdicts over the six weeks, six of them corrections. A correction is stored and the closest past corrections go into later prompts. Bulk demo reviews are marked so they do not teach the model. |
+| 5 | 2:00-2:35 | LeadPipe, Engagements: open Marula Ledger's research (recommendation, route, catches, drafts) | For the jobs worth acting on, a research run finds the buyer, the way in and the catches. Twenty two of them, eighteen accepted. Its answer has to pass a fixed schema before I can accept it. |
 | 6 | 2:35-3:10 | Twenty: Opportunities board at Researched; open Marula Ledger (Point of Contact, Draft note); show Kestrel Path as one company | Accepted research lands in the CRM with the contact and a drafted email. Both spellings of Kestrel Path are one company. Nothing sends from here until I tick Ready. |
-| 7 | 3:10-3:45 | Mailpit: the sent emails, sent in each recipient's working hours; the reply, the auto-reply and the bounce. Back in Twenty: Marula Ledger at Replied, Acacia with Bounced | After Ready, the sends job schedules each email in the recipient's working hours. Replies, auto-replies and bounces come back onto the record by themselves; two bounces in a week pause all sending. |
-| 8 | 3:45-4:15 | Status page (Grafana): collected postings, sends, replies, the 'A send bounced' alert firing | The system watches itself: every job reports in, and an alert fires on a bounce or a job that stops checking in. |
+| 7 | 3:10-3:45 | Mailpit: the sends in each recipient's working hours, then the two follow-ups; the replies, the auto-replies and the bounces. Back in Twenty: Marula Ledger at Replied, a bounced address marked | Sixty messages over three weeks, two follow-ups each. Replies, auto-replies and bounces come back onto the record by themselves. Four calls came out of it. |
+| 8 | 3:45-4:15 | LeadPipe Dashboard: ninety days of collection, the outreach line (sent, replies, auto-replies, bounces, calls booked), then the eleven incidents. Then the status page (Grafana) | The system watches itself: nine weeks of runs, the outreach outcomes on the record, and the eleven incidents written up with what broke and what changed. |
 | 9 | 4:15-4:40 | `report.md`: the checkpoint line and a few rows | The run is asserted end to end: every checkpoint above passed in this run. The figures on the page are counts of work done, not outcomes. |
 
 ## Shot list
@@ -41,10 +41,10 @@ Times are targets; the whole runs about 4 minutes at a normal pace. Say only wha
 4. LeadPipe Review tab with the four verdicts.
 5. LeadPipe Engagement for Marula Ledger: research card, drafts.
 6. Twenty Opportunities at Researched; Marula Ledger record; Companies list showing one Kestrel Path.
-7. Mailpit inbox: the five sends with their times; the reply, the auto-reply, the bounce.
-8. Twenty: Marula Ledger at Replied; Acacia Learning with Reply type Bounced.
-9. Grafana dashboard, full; zoom on the bounce alert.
-10. report.md: the "Checkpoints: N passed, 0 failed" line.
+7. Mailpit inbox: the sends with their times, a follow-up in the same thread; the reply, the auto-reply, the bounce.
+8. Twenty: Marula Ledger at Replied; a bounced address with Reply type Bounced.
+9. The demo Dashboard: the outreach line and the incidents; then Grafana, full.
+10. report.md: the "Checkpoints: N passed, 0 failed" line, and the record step's own lines.
 
 ## Delivery
 
