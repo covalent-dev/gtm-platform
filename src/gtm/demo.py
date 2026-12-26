@@ -162,15 +162,18 @@ def judge_collection(scenario: dict, rows: list[dict]) -> list[tuple[str, bool, 
     """`rows`: canonical postings {title, company, company_domain}."""
 
     seen = [uid(r["title"], r.get("company")) for r in rows]
-    expected = len(scenario["postings"]) - len(postings_of(scenario, "non_tech"))
-    out = [("every posting but the non-tech one is collected, once", len(rows) == expected,
+    dropped = len(postings_of(scenario, "non_tech")) + len(postings_of(scenario, "excluded_role"))
+    expected = len(scenario["postings"]) - dropped
+    out = [("every posting but the non-tech and excluded-role ones is collected, once", len(rows) == expected,
             f"{len(rows)} canonical postings; the world has {len(scenario['postings'])}, expected {expected}")]
     for p in postings_of(scenario, "cross_board_duplicate"):
         n = seen.count(uids_of(scenario)[p["key"]])
         out.append((f"the cross-board duplicate is one posting ({p['key']})", n == 1, f"{n} canonical row(s)"))
-    for p in postings_of(scenario, "non_tech"):
-        n = seen.count(uids_of(scenario)[p["key"]])
-        out.append((f"the non-tech posting is dropped at collection ({p['key']})", n == 0, f"{n} canonical row(s)"))
+    for kind in ("non_tech", "excluded_role"):
+        for p in postings_of(scenario, kind):
+            n = seen.count(uids_of(scenario)[p["key"]])
+            out.append((f"the {kind.replace('_', '-')} posting is dropped at collection ({p['key']})",
+                        n == 0, f"{n} canonical row(s)"))
     host = scenario["origin"].split("//", 1)[-1].split(":")[0]
     on_host = [r["title"] for r in rows if host in {(r.get("company_domain") or ""), (r.get("company") or "")}]
     out.append(("no posting is filed under the board's own host", not on_host,

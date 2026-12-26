@@ -54,11 +54,9 @@ TARGET_KINDS = {
     "stale_call_pool": 4,
     "salaried": 12,
     "incomplete": 2,
-    "non_tech": 14,
-    "on_site": 10,
-    "excluded_role": 20,
-    "noise": 6,
-    "offshore": 10,
+    "non_tech": 14,       # not software work: dropped by the collection relevance filter
+    "excluded_role": 20,  # software-adjacent, outside the route: also dropped at collection
+    "on_site": 26,        # the clearance and on-site gate rejects these
 }
 
 #: Verdicts: 24 in all, six of them corrections (the six missing-employer postings).
@@ -104,7 +102,7 @@ ROLES = (
      "We need an integration engineer to {work}.", "{noun}", 5),
     ("Software Engineer (React and Python), contract",
      "We need a React engineer to {work}.", "{noun}", 5),
-    ("Mobile Engineer (Flutter), contract",
+    ("Software Engineer (Flutter), contract",
      "We need a Flutter developer to {work}.", "{noun}", 4),
     ("Software Engineer (Go), contract",
      "We need a Go developer to {work}.", "{noun}", 4),
@@ -151,21 +149,7 @@ EXCLUDED_ROLES = (
     ("Finance Manager", "We need a finance manager to run the monthly close.", "running the monthly close"),
 )
 
-NOISE_ROLES = (
-    ("Backend Engineer - Urgent Hire!!!", "Excellent opportunity with a leading client. Apply now.",
-     "an urgent backend hire for an unnamed client"),
-    ("Software Engineer (Top Company, Lagos)", "Our client is hiring. Salary negotiable.",
-     "a software role at an unnamed client"),
-)
 
-OFFSHORE = (
-    ("Backend Engineer (Remote, Global)", "We need a backend engineer for our Nairobi platform.",
-     "the Nairobi platform's backend"),
-    ("Data Engineer (Remote, EU hours)", "We need a data engineer on European hours.",
-     "the European-hours data pipeline"),
-    ("Platform Engineer, Cape Town", "We need a platform engineer in our Cape Town office.",
-     "the Cape Town platform"),
-)
 
 #: The hand-written postings. Every edge case the storyline names has one of these, and the runner
 #: knows them by key. `key` is stable; the day each one landed on is set in the build.
@@ -398,8 +382,6 @@ def _postings(rng, companies, by_key, boards, day0_date, fallback) -> list[Posti
         return value
 
     def next_company(kind: str) -> str:
-        if kind == "offshore":
-            return pool[cursor["company"] % len(pool)]
         for _ in range(len(pool)):
             key = pool[cursor["company"] % len(pool)]
             cursor["company"] += 1
@@ -413,8 +395,6 @@ def _postings(rng, companies, by_key, boards, day0_date, fallback) -> list[Posti
 
     def board_for(company_key: str, kind: str) -> str:
         company = by_key[company_key]
-        if kind == "offshore":
-            return "westafricaremote"
         careers = CAREER_BOARDS.get(company_key)
         if careers and careers not in careers_used:
             careers_used.add(careers)
@@ -472,18 +452,13 @@ def _postings(rng, companies, by_key, boards, day0_date, fallback) -> list[Posti
                         "This is a permanent shift-based position.", "on-site", "Full-time", None,
                         board, posted, None, slug, raw_description=True)
         if kind == "excluded_role":
-            title, need, focus = rng.choice(EXCLUDED_ROLES)
+            title, need, focus = next(
+                (row for row in EXCLUDED_ROLES if (row[0], by_key[company_key].name) not in used),
+                EXCLUDED_ROLES[0])
+            used.add((title, by_key[company_key].name))
             return make(kind, company_key, title, need, focus, "This is a permanent position.",
                         "on-site", "Full-time", None, board, posted, None, slug,
                         raw_description=True)
-        if kind == "noise":
-            title, need, focus = rng.choice(NOISE_ROLES)
-            return make(kind, company_key, title, need, focus, "", "remote", "Contract",
-                        "Agency Partners Ltd", board, posted, _salary(rng), slug, raw_description=True)
-        if kind == "offshore":
-            title, need, focus = rng.choice(OFFSHORE)
-            return make(kind, company_key, title, need, focus, "This is a six-month contract.",
-                        "remote", "Contract", None, "westafricaremote", posted, _salary(rng), slug)
         if kind == "incomplete":
             role = role_for(company_key, rng.randrange(len(ROLES)))
             title, need_tpl, _, length = ROLES[role]

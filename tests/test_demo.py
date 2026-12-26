@@ -20,7 +20,7 @@ def scenario(tmp_path_factory) -> dict:
     return json.loads((out / "scenario.json").read_text())
 
 
-def canonical(scenario, drop=("non_tech",), extra=()):
+def canonical(scenario, drop=("non_tech", "excluded_role"), extra=()):
     rows = [{"title": p["title"], "company": p.get("board_company_label") or "", "company_domain": ""}
             for p in scenario["postings"] if p["kind"] not in drop]
     return rows + list(extra)
@@ -37,11 +37,11 @@ def test_collection_findings(scenario):
                                             "company_domain": "127.0.0.1"}]
     failed = {name for name, ok, _ in demo.judge_collection(scenario, rows) if not ok}
     expected = {
-        "every posting but the non-tech one is collected, once",
+        "every posting but the non-tech and excluded-role ones is collected, once",
         f"the cross-board duplicate is one posting ({dup['key']})",
         "no posting is filed under the board's own host",
-    } | {f"the non-tech posting is dropped at collection ({p['key']})"
-         for p in scenario["postings"] if p["kind"] == "non_tech"}
+    } | {f"the {p['kind'].replace('_', '-')} posting is dropped at collection ({p['key']})"
+         for p in scenario["postings"] if p["kind"] in ("non_tech", "excluded_role")}
     assert failed == expected
 
 

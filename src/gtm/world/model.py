@@ -30,8 +30,6 @@ KINDS = (
     "non_tech",  # not software work: dropped by the collection relevance filter
     "salaried",  # a permanent salaried role: not pitched as a contract
     "excluded_role",  # a software-adjacent role outside the route (sales, design, support)
-    "noise",  # recruiter spam or an agency reposting the same role
-    "offshore",  # outside the workspace's market: Kenya, South Africa, a global remote board
 )
 
 CONTACT_RESULTS = ("PERSON_EMAIL", "COMPANY_INBOX", "LINKEDIN_ONLY", "FORM_ONLY")
@@ -234,7 +232,7 @@ class World:
         kinds: dict[str, int] = {}
         for posting in self.postings:
             kinds[posting.kind] = kinds.get(posting.kind, 0) + 1
-        dropped = sum(kinds.get(k, 0) for k in ("non_tech", "on_site", "excluded_role", "noise", "offshore"))
+        dropped = sum(kinds.get(k, 0) for k in ("non_tech", "on_site", "excluded_role"))
         researched = len({c.posting_key for c in self.contacts if c.primary})
         return {
             "boards": len(self.boards),

@@ -47,9 +47,7 @@ INTENT = {
     "incomplete": "no employer named; routed to review and rejected there",
     "non_tech": "not software work; dropped by the collection relevance filter and never becomes a posting",
     "salaried": "a permanent salaried role; agreed in review, not pitched as a contract",
-    "excluded_role": "a software-adjacent role outside the route; dropped at the funnel's excluded-role gate",
-    "noise": "an agency reposting a role under its own name; dropped by the noise rules",
-    "offshore": "outside the workspace's market; dropped at the geography gate",
+    "excluded_role": "a software-adjacent role outside the route; dropped by the collection relevance filter",
 }
 
 #: Kinds that are researched and offered: everything a contractor would pursue.
