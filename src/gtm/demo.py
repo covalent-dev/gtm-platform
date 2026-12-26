@@ -393,7 +393,7 @@ def approvals(scenario: dict, researched: list[str], opps: list[dict], notes: di
         posting = posting_for(scenario, o["name"])
         if (posting and posting["key"] in researched
                 and posting["kind"] in ("clean", "cross_board_duplicate", "org_variant")
-                and o["stage"] == "RESEARCHED"
+                and o["stage"] in ("RESEARCHED", "READY")
                 and o["contact_result"] == "PERSON_EMAIL" and o["contact_email"]
                 and any(t.startswith("Draft:") for t in notes.get(o["id"], []))):
             chosen.append({**o, "key": posting["key"], "company": posting["company"],
@@ -1281,7 +1281,13 @@ class Runner:
         opps = self.opportunities()
         notes = self.note_titles(opps)
         chosen = approvals(self.scenario, self.researched_keys(), opps, notes)
-        refused = [a["key"] for a in chosen if self.twenty("PATCH", f"opportunities/{a['id']}", {"stage": "READY"})[0] != 200]
+        refused = [a["key"] for a in chosen
+                   if self.twenty("PATCH", f"opportunities/{a['id']}", {"stage": "READY"})[0] != 200]
+        # The demo emails where the product's calls-first rule would hold a P1 or P2 until a call: the operator's
+        # decision is to email these, so they are marked P3 (no call first) as well as Ready. Everything else —
+        # the working hours, the slot, the follow-ups — is the sends job's own rule.
+        for a in chosen:
+            self.twenty("PATCH", f"opportunities/{a['id']}", {"priority": "P3"})
         self.report.add("sends", "Ready is Taxman's approval; the demo ticks it for each clean contract role with a person's email",
                         bool(chosen) and not refused,
                         f"{len(chosen)} approved: {', '.join(a['company'] for a in chosen)}" + (f"; refused {refused}" if refused else ""),
@@ -1349,7 +1355,7 @@ class Runner:
         started = time.monotonic()
         from .record import Recorder
 
-        day0 = dt.date.fromisoformat(self.day0)
+        day0 = self.day0  # a date already, parsed from the scenario at start-up
         try:
             Recorder(self.world, day0, self.sql, self.run_sql).apply()
         except Exception as error:
@@ -1385,7 +1391,7 @@ class Runner:
              f"{runs['n']} runs, {runs['sources']} sources, {runs['days']} days "
              f"({runs['first']} to {runs['last']}), {runs['failed']} failed at {runs['failing_sources']} sources"),
             ("the postings were first seen across the whole window, not all on one day",
-             canonical["days"] >= 40 and canonical["n"] == 240 - 14,
+             canonical["days"] >= 40 and canonical["n"] == 240 - 34,
              f"{canonical['n']} postings first seen on {canonical['days']} different days"),
             ("the funnel shows a salary stated and a salary absent",
              canonical["salaried"] > 0 and canonical["unpaid"] > 0,

@@ -30,11 +30,11 @@ def _q(value: str | None) -> str:
 
 def _ts(day0: date, days_before: int, hour: int = 2, minute: int = 15) -> str:
     moment = datetime.combine(day0 - timedelta(days=days_before), time(hour, minute))
-    return _q(moment.strftime("%Y-%m-%d %H:%M:00+00"))
+    return _q(moment.strftime("%Y-%m-%d %H:%M:00+00")) + "::timestamptz"
 
 
 def _d(day0: date, days_before: int) -> str:
-    return _q((day0 - timedelta(days=days_before)).isoformat())
+    return _q((day0 - timedelta(days=days_before)).isoformat()) + "::date"
 
 
 class Recorder:
@@ -70,8 +70,12 @@ class Recorder:
             "select canonical_id, opportunity_id from opportunities where canonical_id is not null")}
         engagements = {row["canonical_id"]: row["engagement_id"] for row in self.query(
             "select canonical_id, engagement_id from engagements where canonical_id is not null")}
+        # Not every posting on a board becomes a canonical row: the collection filter drops the ones that are
+        # not software work or are outside the route. Those are expected to be absent; anything else is a world
+        # the stack did not collect.
+        dropped = {"non_tech", "excluded_role"}
         missing = [p["key"] for p in self.scenario["postings"]
-                   if self._key(p["key"]) not in canonical]
+                   if p["kind"] not in dropped and self._key(p["key"]) not in canonical]
         return {"canonical": canonical, "opportunities": opportunities, "engagements": engagements,
                 "missing": missing}
 
@@ -162,7 +166,7 @@ class Recorder:
             "  reviewed_at = v.reviewed\n"
             "from (values " + ", ".join(rows) + ") as v(canonical_id, first_seen, classified, reviewed)\n"
             "where o.canonical_id = v.canonical_id;\n"
-            "update opportunity_assessments as a set assessed_at = o.classified_at\n"
+            "update opportunity_assessments as a set ran_at = o.classified_at\n"
             "from opportunities as o where o.opportunity_id = a.opportunity_id;\n")
 
     def _review_dates(self, ids) -> str:
@@ -194,22 +198,30 @@ class Recorder:
             return "select 1;"
         values = ", ".join(rows)
         return (
-            "update engagements as e set created_at = v.when, phase_entered_at = v.when,\n"
-            "  stage_entered_at = v.when, last_activity_at = v.when\n"
-            f"from (values {values}) as v(engagement_id, when)\n"
+            "update engagements as e set created_at = v.at_ts, phase_entered_at = v.at_ts,\n"
+            "  stage_entered_at = v.at_ts, last_activity_at = v.at_ts\n"
+            f"from (values {values}) as v(engagement_id, at_ts)\n"
             "where e.engagement_id = v.engagement_id;\n"
-            "update engagement_research as r set created_at = v.when, completed_at = v.when,\n"
-            "  accepted_at = v.when, page_fetched_at = v.when\n"
-            f"from (values {values}) as v(engagement_id, when)\n"
+            "update engagement_research as r set created_at = v.at_ts, completed_at = v.at_ts,\n"
+            "  accepted_at = v.at_ts, page_fetched_at = v.at_ts\n"
+            f"from (values {values}) as v(engagement_id, at_ts)\n"
             "where r.engagement_id = v.engagement_id;\n"
-            "update engagement_transitions as t set occurred_at = v.when\n"
-            f"from (values {values}) as v(engagement_id, when)\n"
+            "update engagement_transitions as t set occurred_at = v.at_ts\n"
+            f"from (values {values}) as v(engagement_id, at_ts)\n"
             "where t.engagement_id = v.engagement_id;\n")
 
     # --- the outcome layer ------------------------------------------------------------------------
 
     def _outcomes(self, ids) -> str:
-        statements: list[str] = []
+        """The outcome layer, rewritten from scratch: a second run of this step replaces what the first wrote
+        rather than stacking another copy on top of it."""
+
+        statements: list[str] = [
+            "delete from engagement_events where ref_kind in "
+            "('send', 'reply', 'auto-reply', 'bounce', 'call', 'person');",
+            "delete from engagement_tasks where title like 'Follow-up:%' or title = 'Close if no reply';",
+            "delete from engagement_transitions where reason like 'the pipeline carried it to %';",
+        ]
         events: list[str] = []
         tasks: list[str] = []
         transitions: list[str] = []
@@ -238,10 +250,11 @@ class Recorder:
                     f"{_ts(self.day0, self.schedule['research_days'].get(key, 0), hour=18, minute=40)}, "
                     "'nightly', 'person', null, null)")
 
-            if first:
+            for send in sends:
                 events.append(
-                    f"({engagement_id}, 'email', {_q('Sent: ' + first['subject'] + ' to ' + first['to'])}, "
-                    f"{_ts(self.day0, first['day'], hour=8, minute=15)}, 'sends', 'send', null, null)")
+                    f"({engagement_id}, 'email', {_q('Sent: ' + send['subject'] + ' to ' + send['to'])}, "
+                    f"{_ts(self.day0, send['day'], hour=8, minute=15)}, 'sends', 'send', null, null)")
+            if first:
                 routes.append((engagement_id, opportunity_id, first))
             if replied:
                 events.append(
