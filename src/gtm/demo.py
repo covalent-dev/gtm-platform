@@ -1481,7 +1481,8 @@ class Runner:
 
         want: dict[str, float] = {}
         if "collect" in self.steps:
-            want["gtm_collect_canonical_postings"] = float(len(self.scenario["postings"]) - len(postings_of(self.scenario, "non_tech")))
+            dropped = len(postings_of(self.scenario, "non_tech")) + len(postings_of(self.scenario, "excluded_role"))
+            want["gtm_collect_canonical_postings"] = float(len(self.scenario["postings"]) - dropped)
         if self.approved_count is None and self.steps != ("observe",):
             return want  # the sends step did not run (a local stack): nothing was sent, nothing came back
         want.update({f'gtm_mail_messages{{kind="{kind}"}}': float(sum(1 for i in injections if i["kind"].replace("_", "-") == kind))
