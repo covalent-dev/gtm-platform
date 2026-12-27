@@ -66,6 +66,10 @@ docker compose -f staging/compose.yaml up -d --wait demo-board
 python -m gtm board-check --world out/world                # every page, byte-for-byte against the world
 ```
 
+Changing the world on the host later — a new day 0, a new set of sources — is `docs/vps-staging.md` step 1b: copy the
+world, copy its registry, restart the board container. Skipping either of the last two is a silent stale registry or a
+board serving a deleted directory.
+
 To collect it with LeadPipe, point `LEADPIPE_REGISTRY_DIR` at the world's `registry/` so the board host is
 registered. COV-22 then refuses any database whose name does not contain `staging`, so use one like
 `leadpipe_staging`:

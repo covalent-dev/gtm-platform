@@ -90,7 +90,9 @@ The public demo uses real-looking domains because `example.com` in a funnel is t
 world away. `world/domains.tsv` is the proof: one row per domain, with the day it was checked and the route
 used (Verisign's RDAP for `.com`, Ghana's WHOIS for `.gh`, and DNS for `.ng` and `.com.ng`, whose registry's
 WHOIS port is not reachable from every host). A domain that turns out registered is replaced in
-`src/gtm/world/companies.py` and the register re-run.
+`src/gtm/world/companies.py` and the register re-run. Re-run `python -m gtm domains` with each quarterly record
+refresh even when nothing changed: a name that was free in December can be registered in March, and the register's
+value is the date on every row.
 
 `--fallback-example` puts the whole world back on `*.example` domains and fictional phone ranges
 (+1 555-01xx), which is what `tests/` uses where a real-looking domain would only add noise.
