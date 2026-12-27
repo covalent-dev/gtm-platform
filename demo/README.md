@@ -28,14 +28,15 @@ code is 0 when every checkpoint passed, 1 when one failed, and 2 when none faile
 |---|---|---|
 | reset | `staging/bin/reset.sh` | runs |
 | board | `gtm board-check` | runs |
-| collect | `leadpipe run --source demo-feed` / `demo-jsonld` | runs |
+| collect | `leadpipe run --source <board>`, once for each of the world's twelve sources | runs |
 | funnel | `leadpipe funnel backfill`, `funnel gates` | runs |
 | classify | per tier: record fixtures from the real prompts, then `leadpipe classify --tier N --fixture` (no model call) | runs |
 | review | `fixtures/reviews.json` posted to LeadPipe's review API as `taxman-bulk` (the runner starts that API on 127.0.0.1:8197 against `leadpipe_staging`, and stops it) | runs |
 | research | promote each researched posting, dry-run start, `leadpipe research submit` of the fixture (the real validator), accept | runs |
 | handoff | crm-ops's `sync.leadpipe_to_twenty` against the staging Twenty; the opportunities and companies are read back | runs with `--crm-ops-dir` |
 | nightly | crm-ops `nightly/nightly.py` with `CRM_OPS_PROFILE=staging`, `CRM_OPS_FIXTURES` (the world's contact answers, staged under the engagement ids) and `CRM_OPS_NOW` = day 0 00:45 Central, from `--crm-ops-dir` on this machine, reaching the host over ssh | runs with `--vps` and `--crm-ops-dir` |
-| sends | Ready (Taxman's approval, ticked by the runner for each clean contract role with a person's email and a Draft note), then crm-ops `nightly/sends.py` through Mailpit at each planned send time and once a day to day 21 (`CRM_OPS_NOW` stepped), with `fixtures/injections.json` delivered on its day; the send and every reply are asserted on the timeline in `report.md` and in Twenty | runs with `--vps` and `--crm-ops-dir` |
+| sends | Ready (Taxman's approval, ticked by the runner for each researched contract role with a person's email and a Draft note), then crm-ops `nightly/sends.py` through Mailpit at each planned send time and once a day to day 21 (`CRM_OPS_NOW` stepped), with the two follow-ups crm-ops schedules itself and `fixtures/injections.json` delivered on their days; sixty messages, and every reply, auto-reply and bounce asserted on the timeline in `report.md` and in Twenty | runs with `--vps` and `--crm-ops-dir` |
+| record | `gtm.record` writes the world's record into the staging database: 45 days of source runs, every row's date from `history/schedule.json`, and the outcome layer the pipeline keeps in Twenty (replies, auto-replies, bounces, the four calls booked, the follow-up schedule and the second contact at eighteen companies). Then it asserts the whole record against the world's counts | runs |
 
 With `--vps` the runner reaches the host as `ssh <alias>`: LeadPipe's CLI from `/opt/leadpipe-staging/app` with `/etc/leadpipe-staging/env`,
 `psql` in `gtm-staging-leadpipe-db`, `reset.sh` and the handoff from the sync root `/opt/twenty-sync-staging`, Twenty's REST API
@@ -48,7 +49,9 @@ After `reset.sh` it restarts `leadpipe-staging-intel` (the reset dropped its dat
 against the staging Twenty, because the baseline snapshot is as old as its day and the deployed handoff writes newer fields.
 
 The nightly runs with the demo's one change to `nightly.toml` (`NIGHTLY_OVERRIDES`): nothing is picked fresh (`cap = 0`,
-`call_pool = 0`). The research step has already taken each researched posting through the real accept and the handoff, so the
+`call_pool = 0`). The sends job runs with two changes to `sends.toml` (`SENDS_OVERRIDES`): `follow_ups_auto` is on, so
+the two follow-ups go out without a tick the demo has nobody to give, and `pause_bounce_min` is 0, because the world's three
+bounces come from one bad day of addresses rather than a drifting list and would otherwise pause the rest of the week. The research step has already taken each researched posting through the real accept and the handoff, so the
 nightly adds the contact and the drafts. (With production's `cap = 3` it picks Kilimani Mutual's role, which review corrected to
 a salaried one, and finds no research answer for it: a finding, see the PR.) The contact step does five opportunities a run and
 Twenty refuses an API key more than 100 requests a minute, so the runner repeats the night (an hour apart on the demo clock, 70 s

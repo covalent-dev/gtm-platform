@@ -1,22 +1,24 @@
-"""Write a world to disk: two boards, a demo registry and the fixtures the demo replays.
+"""Write a world to disk: the boards, the registry, the fixtures and the record.
 
 Output layout (`out` is the directory given to `emit_world`):
 
-    site/                       the demo board's document root (served by nginx in the staging stack)
-        robots.txt
-        jsonld/jobs/index.html  listing page of the JSON-LD board
-        jsonld/job/<key>/index.html   one detail page per posting, with a schema.org JobPosting block
-        feed/feed.xml           the RSS board
-    registry/sources.json       the two demo sources, in LeadPipe's registry format
-    registry/coverage.json      one coverage row per source and country
-    fixtures/research/<posting>.json     research results, valid against LeadPipe's research schema
-    fixtures/agent/contact/<company>.json  what the contact-finding agent would return
-    fixtures/agent/followup/<company>.json what the follow-up drafting agent would return
-    fixtures/agent/call/<company>.json     what the call-drafting agent would return (companies with a phone)
-    fixtures/reviews.json       scripted human decisions, posted as `taxman-bulk`
-    fixtures/injections.json    replies, auto-replies and bounces to inject, by days after the send
-    scenario.json               the storyline, in one place, for the runner and for a reader
-    manifest.json               seed, counts and a sha256 for every file
+    site/boards/<board>/jobs/index.html      listing page of a JSON-LD board
+    site/boards/<board>/job/<key>/index.html one detail page per posting, with a schema.org JobPosting
+    site/boards/<board>/feed.xml             an RSS board
+    registry/sources.json                    the twelve sources, in LeadPipe's registry format
+    registry/coverage.json                   one coverage row per source and country
+    fixtures/research/<posting>.json         research results, valid against LeadPipe's research schema
+    fixtures/agent/contact/<company>.json    what the contact-finding agent would return
+    fixtures/agent/followup/<company>.json   what the follow-up drafting agent would return
+    fixtures/agent/call/<company>.json       what the call-drafting agent would return
+    fixtures/reviews.json                    scripted human decisions, posted as `taxman-bulk`
+    fixtures/injections.json                 replies, auto-replies and bounces, by days after the send
+    fixtures/engagements.json                the twenty two engagements, their contacts and their sends
+    history/runs.json                        forty five days of runs at twelve sources
+    history/schedule.json                    which day each posting arrived, was reviewed, was sent
+    history/incidents.json                   the eleven incidents, written up
+    domains.tsv                              the register of every domain and when it was checked
+    scenario.json                            the storyline in one file; manifest.json lists every file
 
 Every file is a pure function of (seed, day0, origin): same inputs, same bytes.
 """
@@ -45,6 +47,7 @@ INTENT = {
     "incomplete": "no employer named; routed to review and rejected there",
     "non_tech": "not software work; dropped by the collection relevance filter and never becomes a posting",
     "salaried": "a permanent salaried role; agreed in review, not pitched as a contract",
+    "excluded_role": "a software-adjacent role outside the route; dropped by the collection relevance filter",
 }
 
 #: Kinds that are researched and offered: everything a contractor would pursue.
@@ -60,10 +63,7 @@ def _iso(day0: str, days_before: int) -> str:
 
 
 def _url(world: World, board: str, posting: Posting) -> str:
-    prefix = world.boards.jsonld_prefix if board == "jsonld" else world.boards.feed_prefix
-    if board == "jsonld":
-        return f"{world.boards.origin}{prefix}/job/{posting.key}/"
-    return f"{world.boards.origin}{prefix}/job/{posting.key}/"
+    return f"{world.origin}{world.board(board).path}/job/{posting.key}/"
 
 
 def _salary_text(posting: Posting) -> str | None:
@@ -84,7 +84,8 @@ def _json_ld(world: World, posting: Posting, company: Company) -> dict[str, Any]
         "description": f"<p>{escape(posting.description)}</p>",
         "datePosted": _iso(world.day0, posting.days_before_day0),
         "employmentType": "CONTRACTOR" if posting.employment_label == "Contract" else "FULL_TIME",
-        "identifier": {"@type": "PropertyValue", "name": "Demo JSON-LD board", "value": posting.key},
+        "identifier": {"@type": "PropertyValue", "name": world.board(posting.board).name,
+                       "value": posting.key},
         "jobLocation": {
             "@type": "Place",
             "address": {
@@ -106,7 +107,8 @@ def _json_ld(world: World, posting: Posting, company: Company) -> dict[str, Any]
         block["baseSalary"] = {
             "@type": "MonetaryAmount",
             "currency": currency,
-            "value": {"@type": "QuantitativeValue", "minValue": low, "maxValue": high, "unitText": period},
+            "value": {"@type": "QuantitativeValue", "minValue": low, "maxValue": high,
+                      "unitText": period},
         }
     return block
 
@@ -115,10 +117,12 @@ def _detail_page(world: World, posting: Posting, company: Company) -> str:
     block = json.dumps(_json_ld(world, posting, company), indent=2, sort_keys=True, ensure_ascii=False)
     block = block.replace("</", "<\\/")
     employer = escape(posting.company_label or "")
+    board = world.board(posting.board)
     return (
         "<!doctype html>\n"
         '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         f"<title>{escape(posting.title)}</title>\n"
+        f"<link rel=\"canonical\" href=\"https://{board.homepage}/job/{posting.key}\">\n"
         f'<script type="application/ld+json">\n{block}\n</script>\n'
         "</head>\n<body>\n"
         f"<h1>{escape(posting.title)}</h1>\n"
@@ -129,37 +133,41 @@ def _detail_page(world: World, posting: Posting, company: Company) -> str:
     )
 
 
-def _listing_page(world: World, postings: list[Posting]) -> str:
+def _listing_page(world: World, board_key: str, postings: list[Posting]) -> str:
+    board = world.board(board_key)
     rows = "\n".join(
-        f'<li><a href="{world.boards.jsonld_prefix}/job/{p.key}/">{escape(p.title)}</a></li>'
+        f'<li><a href="{board.path}/job/{p.key}/">{escape(p.title)}</a>'
+        f' <span class="company">{escape(p.company_label or "")}</span></li>'
         for p in postings
     )
     return (
         "<!doctype html>\n"
-        '<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Demo board: jobs</title>\n</head>\n'
-        f"<body>\n<h1>Demo board</h1>\n<ul>\n{rows}\n</ul>\n</body>\n</html>\n"
+        '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f"<title>{escape(board.name)}</title>\n</head>\n"
+        f"<body>\n<h1>{escape(board.name)}</h1>\n<p>{len(postings)} open roles.</p>\n"
+        f"<ul>\n{rows}\n</ul>\n</body>\n</html>\n"
     )
 
 
 def _feed_page(posting: Posting) -> str:
-    """The page a feed item links to: plain HTML, so the link in the feed and in research resolves."""
-
     return (
         "<!doctype html>\n"
-        f'<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>{escape(posting.title)}</title>\n</head>\n'
+        '<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f"<title>{escape(posting.title)}</title>\n</head>\n"
         f"<body>\n<h1>{escape(posting.title)}</h1>\n<p>{escape(posting.company_label or '')}</p>\n"
         f"<p>{escape(posting.location)}</p>\n<p>{escape(posting.description)}</p>\n</body>\n</html>\n"
     )
 
 
-def _feed(world: World, postings: list[Posting]) -> str:
+def _feed(world: World, board_key: str, postings: list[Posting]) -> str:
+    board = world.board(board_key)
     items = []
     for p in postings:
         posted = datetime.fromisoformat(_iso(world.day0, p.days_before_day0)).replace(tzinfo=UTC, hour=8)
         title = f"{p.title} at {p.company_label}" if p.company_label else p.title
         parts = [
             f"<title>{escape(title)}</title>",
-            f"<link>{escape(_url(world, 'feed', p))}</link>",
+            f"<link>{escape(_url(world, board_key, p))}</link>",
             f'<guid isPermaLink="false">{escape(p.key)}</guid>',
             f"<pubDate>{format_datetime(posted)}</pubDate>",
             f"<description>{escape('<p>' + escape(p.description) + '</p>')}</description>",
@@ -177,8 +185,8 @@ def _feed(world: World, postings: list[Posting]) -> str:
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<rss version="2.0">\n<channel>\n'
-        "<title>Demo board feed</title>\n"
-        f"<link>{escape(world.boards.origin + world.boards.feed_prefix)}/</link>\n"
+        f"<title>{escape(board.name)}</title>\n"
+        f"<link>{escape('https://' + board.homepage)}</link>\n"
         "<description>Synthetic job postings for the staging demo</description>\n"
         f"<lastBuildDate>{last}</lastBuildDate>\n"
         f"{body}\n</channel>\n</rss>\n"
@@ -189,19 +197,50 @@ def _feed(world: World, postings: list[Posting]) -> str:
 
 
 def _registry(world: World) -> tuple[dict[str, Any], dict[str, Any]]:
-    origin = world.boards.origin
+    origin = world.origin
     generated = f"{world.day0}T00:00:00+00:00"
 
-    def countries_of(board: str) -> list[str]:
-        return sorted({p.country for p in world.postings if board in p.boards})
+    def countries_of(board_key: str) -> list[str]:
+        return sorted({p.country for p in world.postings if board_key in p.boards})
 
-    def row(source_id: str, name: str, homepage: str, config: dict[str, Any], board: str) -> dict[str, Any]:
-        return {
-            "source_id": source_id,
-            "name": name,
-            "homepage": homepage,
+    sources = []
+    for board in world.boards:
+        countries = countries_of(board.key)
+        if board.connector == "feed":
+            config: dict[str, Any] = {
+                "connector": "feed",
+                "feed_urls": [f"{origin}{board.path}/feed.xml"],
+                "title_split": {"separator": " at ", "title": 0, "company": 1},
+                "field_map": {
+                    "company": "company",
+                    "location_text": "location",
+                    "employment_type": "jobType",
+                    "workplace_type": "workType",
+                    "salary_text": "salaryRange",
+                },
+                "max_items": 400,
+                "countries": countries,
+                "base_url": origin,
+            }
+            homepage = f"{origin}{board.path}/feed.xml"
+        else:
+            config = {
+                "connector": "jsonld",
+                "listing_paths": [f"{board.path}/jobs/"],
+                "detail_pattern": f"^{board.path}/job/[^/]+/?$",
+                "max_details": 400,
+                "max_pages": 1,
+                "rate_limit_per_min": 600,
+                "countries": countries,
+                "base_url": origin,
+            }
+            homepage = f"{origin}{board.path}/jobs/"
+        sources.append({
+            "source_id": board.key,
+            "name": board.name,
+            "homepage": f"https://{board.homepage}" if not world.fallback_example else f"https://{board.homepage}",
             "base_url": origin,
-            "source_type": "regional-board",
+            "source_type": "ats" if board.kind == "career page" else "regional-board",
             "acquisition_method": "custom-scraper",
             "integration_status": "integrated",
             "cost_model": "free",
@@ -213,52 +252,13 @@ def _registry(world: World) -> tuple[dict[str, Any], dict[str, Any]]:
             "requires_proxy": False,
             "requires_solver": False,
             "requires_credential": None,
-            "countries": countries_of(board),
+            "countries": countries,
             "reason": "Synthetic source for the staging demo.",
             "config": config,
             "verified": True,
             "notes": None,
-        }
-
-    sources = [
-        row(
-            "demo-feed",
-            "Demo feed board",
-            f"{origin}{world.boards.feed_prefix}/feed.xml",
-            {
-                "connector": "feed",
-                "feed_urls": [f"{origin}{world.boards.feed_prefix}/feed.xml"],
-                "title_split": {"separator": " at ", "title": 0, "company": 1},
-                "field_map": {
-                    "company": "company",
-                    "location_text": "location",
-                    "employment_type": "jobType",
-                    "workplace_type": "workType",
-                    "salary_text": "salaryRange",
-                },
-                "max_items": 200,
-                "countries": countries_of("feed"),
-                "base_url": origin,
-            },
-            "feed",
-        ),
-        row(
-            "demo-jsonld",
-            "Demo JSON-LD board",
-            f"{origin}{world.boards.jsonld_prefix}/jobs/",
-            {
-                "connector": "jsonld",
-                "listing_paths": [f"{world.boards.jsonld_prefix}/jobs/"],
-                "detail_pattern": f"^{world.boards.jsonld_prefix}/job/[^/]+/?$",
-                "max_details": 30,
-                "max_pages": 1,
-                "rate_limit_per_min": 600,
-                "countries": countries_of("jsonld"),
-                "base_url": origin,
-            },
-            "jsonld",
-        ),
-    ]
+            "_demo_homepage": homepage,
+        })
     coverage = [
         {
             "source_id": source["source_id"],
@@ -271,8 +271,8 @@ def _registry(world: World) -> tuple[dict[str, Any], dict[str, Any]]:
         for country in source["countries"]
     ]
     registry = {
-        "region": "Synthetic demo",
-        "definition": "Two synthetic boards for the staging demo; no real source.",
+        "region": "West Africa",
+        "definition": "Twelve synthetic boards and career pages for the staging demo; no real source.",
         "generated_at": generated,
         "generated_by": "gtm.world",
         "note": "Synthetic. `countries: []` would mean the source is not country-scoped.",
@@ -288,38 +288,9 @@ def _registry(world: World) -> tuple[dict[str, Any], dict[str, Any]]:
 # --- fixtures -----------------------------------------------------------------------------------
 
 
-def _contact_line(company: Company) -> str:
-    if company.contact_result == "PERSON_EMAIL" and company.person:
-        return f"{company.person.first} {company.person.last}, {company.person.title}: {company.person.email}"
-    if company.contact_result == "COMPANY_INBOX":
-        return f"the company inbox, {company.inbox}"
-    if company.contact_result == "LINKEDIN_ONLY" and company.person:
-        return f"{company.person.first} {company.person.last} on LinkedIn: {company.person.linkedin}"
-    return "the application form on the posting page"
-
-
-def _draft_body(posting: Posting, company: Company, channel: str) -> str:
-    first = "<name>"
-    if channel == "linkedin":
-        return (
-            f"Hi {first},\n\nI saw the {posting.title.lower()} role at {company.name} and the work on "
-            f"{posting.focus}. I take on work like this as a short, bounded contract, so you get a working "
-            "piece quickly instead of waiting to fill a seat. Open to a short call this week?"
-        )
-    return (
-        f"Hi {first},\n\n"
-        f"Your posting for the {posting.title.lower()} role describes {posting.focus}. I take on work like "
-        "this as a short, bounded contract, so you get a working piece of it quickly instead of waiting to "
-        "fill a seat.\n\n"
-        "If it helps, I can start with one small deliverable from your list and you decide after seeing it. "
-        "Would a 20 minute call this week suit you?"
-    )
-
-
 def _research(world: World, posting: Posting, company: Company) -> dict[str, Any]:
     channel = {"PERSON_EMAIL": "email", "COMPANY_INBOX": "email", "LINKEDIN_ONLY": "linkedin"}.get(
-        company.contact_result, "form"
-    )
+        company.contact_result, "form")
     to = {
         "email": company.person.email if company.person and company.person.email else company.inbox,
         "linkedin": company.person.linkedin if company.person else None,
@@ -329,15 +300,15 @@ def _research(world: World, posting: Posting, company: Company) -> dict[str, Any
     if posting.kind == "org_variant":
         recommendation = "pursue_with_caveats"
         catches.append(
-            f"The employer is written '{posting.company_label}' on one board and '{company.name}' on another: "
-            "one company, so only one approach."
+            f"The employer is written '{posting.company_label}' on one board and '{company.name}' on "
+            "another: one company, so only one approach."
         )
         why = "The work fits a short contract; the two spellings are the same company and get one message."
     if posting.kind == "stale_call_pool":
         recommendation = "pursue_with_caveats"
         catches.append(
-            f"Published {posting.days_before_day0} days before the run: confirm the role is still open before "
-            "anything is sent."
+            f"Published {posting.days_before_day0} days before the run: confirm the role is still open "
+            "before anything is sent."
         )
         why = "The work fits, but the posting is old, so a call is a better first touch than an email."
     drafts = [
@@ -372,27 +343,52 @@ def _research(world: World, posting: Posting, company: Company) -> dict[str, Any
             f"Time-zone overlap with {company.city} is workable.",
         ],
         "catches": catches,
-        "motion": {
-            "route_key": "posting_to_contract_conversion",
-            "why": "A fixed first deliverable addresses the need the posting states.",
-        },
+        "motion": {"route_key": "posting_to_contract_conversion",
+                   "why": "A fixed first deliverable addresses the need the posting states."},
         "need": posting.need,
         "hook": f"The posting asks for {posting.focus}.",
         "contact": _contact_line(company),
         "recommendation": recommendation,
         "recommendation_why": why,
-        "sources": [_url(world, posting.boards[0], posting), f"https://www.{company.domain}/about"],
+        "sources": [_url(world, posting.board, posting), f"https://www.{company.domain}/about"],
         "drafts": drafts,
     }
 
 
-def _contact_fixture(company: Company, posting: Posting | None) -> dict[str, Any]:
+def _contact_line(company: Company) -> str:
+    if company.contact_result == "PERSON_EMAIL" and company.person:
+        return f"{company.person.first} {company.person.last}, {company.person.title}: {company.person.email}"
+    if company.contact_result == "COMPANY_INBOX":
+        return f"the company inbox, {company.inbox}"
+    if company.contact_result == "LINKEDIN_ONLY" and company.person:
+        return f"{company.person.first} {company.person.last} on LinkedIn: {company.person.linkedin}"
+    return "the application form on the posting page"
+
+
+def _draft_body(posting: Posting, company: Company, channel: str) -> str:
+    first = "<name>"
+    if channel == "linkedin":
+        return (
+            f"Hi {first},\n\nI saw the {posting.title.lower()} role at {company.name} and the work on "
+            f"{posting.focus}. I take on work like this as a short, bounded contract, so you get a "
+            "working piece quickly instead of waiting to fill a seat. Open to a short call this week?"
+        )
+    return (
+        f"Hi {first},\n\n"
+        f"Your posting for the {posting.title.lower()} role describes {posting.focus}. I take on work "
+        "like this as a short, bounded contract, so you get a working piece of it quickly instead of "
+        "waiting to fill a seat.\n\n"
+        "If it helps, I can start with one small deliverable from your list and you decide after seeing "
+        "it. Would a 20 minute call this week suit you?"
+    )
+
+
+def _contact_fixture(world: World, company: Company, posting: Posting | None,
+                     contacts: list[dict[str, Any]]) -> dict[str, Any]:
     entry: dict[str, Any] = {"contact_result": company.contact_result, "domain": company.domain}
     if company.person:
         person: dict[str, Any] = {
-            "first": company.person.first,
-            "last": company.person.last,
-            "title": company.person.title,
+            "first": company.person.first, "last": company.person.last, "title": company.person.title,
         }
         if company.person.email:
             person["email"] = company.person.email
@@ -412,14 +408,16 @@ def _contact_fixture(company: Company, posting: Posting | None) -> dict[str, Any
             ),
         }
     phone: dict[str, Any] | None = None
-    if company.phone and company.calling_code:
+    if company.phone:
+        code = company.phone.split(" ")[0]
         phone = {
-            "number": company.phone.removeprefix(company.calling_code).strip(),
-            "country": "US" if company.calling_code == "+1" else "GB",
-            "calling_code": company.calling_code,
+            "number": company.phone.removeprefix(code).strip(),
+            "country": company.country.upper(),
+            "calling_code": code,
         }
     return {
         "entry": entry,
+        "contacts": contacts,
         "phone": phone,
         "summary": f"{company.name}: {company.contact_result}.",
     }
@@ -441,8 +439,8 @@ def _followup_fixture(company: Company, posting: Posting) -> dict[str, Any]:
 def _call_fixture(company: Company, posting: Posting) -> dict[str, Any]:
     return {
         "voicemail": (
-            f"Hello, this is a short message for {company.person.first if company.person else 'the owner'} at "
-            f"{company.name}. I wrote about {posting.focus} and wanted to leave my number in case it is "
+            f"Hello, this is a short message for {company.person.first if company.person else 'the owner'} "
+            f"at {company.name}. I wrote about {posting.focus} and wanted to leave my number in case it is "
             "easier to talk. (Say your number here.) Thank you."
         ),
         "opener": f"I am following up on a note about {posting.focus}.",
@@ -453,19 +451,65 @@ def _call_fixture(company: Company, posting: Posting) -> dict[str, Any]:
     }
 
 
-def _injection(world: World) -> list[dict[str, Any]]:
-    return [
-        {
-            "company": i.company_key,
-            "kind": i.kind,
-            "after_send_days": i.after_send_days,
-            "from_name": i.from_name,
-            "from_address": i.from_address,
-            "subject_prefix": i.subject_prefix,
-            "body": i.body,
-        }
-        for i in sorted(world.injections, key=lambda x: (x.after_send_days, x.company_key))
-    ]
+def _engagements(world: World) -> list[dict[str, Any]]:
+    """The twenty two engagements: who was found, what was sent and what came back.
+
+    The stage each one ends on follows from the outcome: a booked call is a call held, a reply is a
+    conversation, a bounce is lost, an auto-reply or silence stays at approached.
+    """
+
+    by_posting = {c.posting_key: [] for c in world.contacts}
+    for contact in world.contacts:
+        by_posting[contact.posting_key].append(contact)
+    sends_by_posting: dict[str, list[dict[str, Any]]] = {}
+    for send in world.sends:
+        sends_by_posting.setdefault(send.posting_key, []).append({
+            "kind": send.kind, "day": send.day_before_day0, "to": send.to,
+            "outcome": send.outcome, "subject": send.subject,
+        })
+    calls = [p for p in world.postings
+             if any(s.posting_key == p.key and s.outcome == "reply" for s in world.sends)][:4]
+    call_keys = {p.key for p in calls}
+    out = []
+    for posting in world.postings:
+        contacts = by_posting.get(posting.key) or []
+        if not contacts:
+            continue
+        sends = sends_by_posting.get(posting.key) or []
+        outcomes = {s["outcome"] for s in sends}
+        if "bounce" in outcomes:
+            stage, status = "contact.approached", "lost"
+        elif posting.key in call_keys:
+            stage, status = "contact.scoped", "active"
+        elif "reply" in outcomes:
+            stage, status = "contact.responded", "active"
+        else:
+            stage, status = "contact.approached", "active"
+        company = world.company(posting.company_key)
+        out.append({
+            "posting": posting.key,
+            "company": company.key,
+            "title": f"{posting.title} at {company.name}",
+            "stage_key": stage,
+            "status": status,
+            "accepted": posting.key != (world.postings[-1].key if False else ""),
+            "outcome": ("call_booked" if posting.key in call_keys else
+                        "reply" if "reply" in outcomes else
+                        "bounce" if "bounce" in outcomes else
+                        "auto_reply" if "auto_reply" in outcomes else "no_reply"),
+            "contacts": [
+                {
+                    "name": f"{c.person.first} {c.person.last}".strip() or company.name,
+                    "role": c.role, "email": c.person.email, "route": c.route,
+                    "confidence": c.confidence, "primary": c.primary,
+                }
+                for c in contacts
+            ],
+            "sends": sends,
+            "follow_up_days": sorted({s["day"] for s in sends if s["kind"] != "first"}),
+            "review_days": sorted({s["day"] for s in sends}),
+        })
+    return out
 
 
 def _reviews(world: World) -> list[dict[str, Any]]:
@@ -480,53 +524,118 @@ def _reviews(world: World) -> list[dict[str, Any]]:
     return out
 
 
+def _injections(world: World) -> list[dict[str, Any]]:
+    return [
+        {
+            "company": i.company_key,
+            "posting": i.posting_key,
+            "kind": i.kind,
+            "send_kind": i.send_kind,
+            "after_send_days": i.after_send_days,
+            "from_name": i.from_name,
+            "from_address": i.from_address,
+            "subject_prefix": i.subject_prefix,
+            "body": i.body,
+        }
+        for i in sorted(world.injections, key=lambda x: (x.after_send_days, x.company_key))
+    ]
+
+
+def _runs(world: World) -> list[dict[str, Any]]:
+    return [
+        {
+            "source_id": r.source_key,
+            "day": r.day_before_day0,
+            "date": _iso(world.day0, r.day_before_day0),
+            "started_hour": r.started_hour,
+            "status": r.status,
+            "fetched": r.fetched,
+            "relevant": r.relevant,
+            "new_canonical": r.new_canonical,
+            "duplicates": r.duplicates,
+            "error": r.error,
+        }
+        for r in world.runs
+    ]
+
+
+def _schedule(world: World) -> dict[str, Any]:
+    """Which day each thing happened on, so the runner and the loader cannot disagree."""
+
+    research_days = {}
+    for posting in world.postings:
+        if any(c.posting_key == posting.key for c in world.contacts):
+            research_days[posting.key] = max(posting.seen_on - 1, 0)
+    review_days = {}
+    reviews = {r.posting_key for r in world.reviews}
+    for posting in world.postings:
+        if posting.key in reviews:
+            review_days[posting.key] = max(posting.seen_on - 1, 0)
+    send_days: dict[str, list[int]] = {}
+    for send in world.sends:
+        send_days.setdefault(send.posting_key, []).append(send.day_before_day0)
+    return {
+        "postings": {p.key: {"days_before_day0": p.days_before_day0, "seen_on": p.seen_on}
+                     for p in world.postings},
+        "research_days": research_days,
+        "review_days": review_days,
+        "send_days": {k: sorted(v) for k, v in send_days.items()},
+        "calls_booked": sorted({s.posting_key for s in world.sends if s.outcome == "reply"})[:4],
+        "note": "Every date is days before day 0. The loader backdates the staging rows to these.",
+    }
+
+
 def _scenario(world: World) -> dict[str, Any]:
+    counts = world.counts()
     return {
         "seed": world.seed,
         "day0": world.day0,
-        "origin": world.boards.origin,
+        "origin": world.origin,
+        "fallback_example": world.fallback_example,
+        "counts": counts,
         "notes": world.notes,
         "requires": [
-            "LeadPipe must load registry/sources.json from this output (LEADPIPE_REGISTRY_DIR, COV-22). Its "
-            "normalizer guesses an employer domain from a posting's link unless the link's host is a "
+            "LeadPipe must load registry/sources.json from this output (LEADPIPE_REGISTRY_DIR, COV-22). "
+            "Its normalizer guesses an employer domain from a posting's link unless the link's host is a "
             "registered board host, and a feed item names no domain: without this registry all feed "
-            f"postings would be filed under one organization called {world.boards.origin.split('//')[-1].split(':')[0]}.",
+            f"postings would be filed under one organization called "
+            f"{world.origin.split('//')[-1].split(':')[0]}.",
             "The runner must pin 'today' to day 0 (CRM_OPS_NOW, COV-19): the nightly ages postings by the real clock.",
+            "The loader sets every row's timestamp from history/schedule.json, because a demo run cannot "
+            "spend forty five days waiting for the clock.",
+        ],
+        "boards": [
+            {"key": b.key, "name": b.name, "kind": b.kind, "homepage": b.homepage,
+             "connector": b.connector, "path": b.path}
+            for b in world.boards
         ],
         "companies": [
             {
-                "key": c.key,
-                "name": c.name,
-                "domain": c.domain,
-                "country": c.country,
-                "contact_result": c.contact_result,
-                "contact_email": c.person.email if c.person else None,
-                "inbox": c.inbox,
-                "phone": c.phone,
+                "key": c.key, "name": c.name, "domain": c.domain, "country": c.country,
+                "city": c.city, "contact_result": c.contact_result,
+                "contact_email": c.person.email if c.person else None, "inbox": c.inbox,
+                "phone": c.phone, "label": c.label,
             }
             for c in world.companies
         ],
         "postings": [
             {
-                "key": p.key,
-                "company": p.company_key,
-                "kind": p.kind,
-                "intent": INTENT[p.kind],
-                "title": p.title,
-                "boards": list(p.boards),
+                "key": p.key, "company": p.company_key, "kind": p.kind, "intent": INTENT[p.kind],
+                "title": p.title, "boards": list(p.boards),
                 "published": _iso(world.day0, p.days_before_day0),
-                "board_company_label": p.company_label,
-                "employment_label": p.employment_label,
-                "workplace": p.workplace,
-                "researched": p.kind in RESEARCHED_KINDS,
+                "board_company_label": p.company_label, "employment_label": p.employment_label,
+                "workplace": p.workplace, "salary": p.salary is not None,
+                "researched": any(c.posting_key == p.key for c in world.contacts),
             }
             for p in world.postings
         ],
         "storyline": {
-            "day_0": "Twelve to fifteen companies publish postings on two boards, including every edge case.",
+            "day_0": "Ninety companies publish 240 postings on twelve boards over forty five days; the "
+                     "gates keep 180 of them and the owner reviews 24.",
             "pipeline": "collect, gate, classify, review, research, accept, CRM, contact, schedule, send",
-            "after_the_first_send": "replies, an auto-reply and a bounce arrive on the days in fixtures/injections.json; "
-            "follow-ups go out; the no-reply close fires",
+            "after_the_first_send": "sixty messages over three weeks: replies, auto-replies and bounces "
+                                    "arrive on fixtures/injections.json's days; four calls are booked; the "
+                                    "rest wait for the no-reply close",
         },
     }
 
@@ -541,33 +650,59 @@ def emit_world(world: World, out: Path) -> dict[str, Any]:
     files: dict[str, str] = {}
 
     files["site/robots.txt"] = "User-agent: *\nAllow: /\n"
-    jsonld = sorted((p for p in world.postings if "jsonld" in p.boards), key=lambda p: p.key)
-    feed = sorted((p for p in world.postings if "feed" in p.boards), key=lambda p: p.key)
-    files["site/jsonld/jobs/index.html"] = _listing_page(world, jsonld)
-    for p in jsonld:
-        files[f"site/jsonld/job/{p.key}/index.html"] = _detail_page(world, p, world.company(p.company_key))
-    files["site/feed/feed.xml"] = _feed(world, feed)
-    for p in feed:
-        files[f"site/feed/job/{p.key}/index.html"] = _feed_page(p)
+    for board in world.boards:
+        mine = sorted((p for p in world.postings if board.key in p.boards), key=lambda p: p.key)
+        if board.connector == "feed":
+            files[f"site{board.path}/feed.xml"] = _feed(world, board.key, mine)
+            for p in mine:
+                files[f"site{board.path}/job/{p.key}/index.html"] = _feed_page(p)
+        else:
+            files[f"site{board.path}/jobs/index.html"] = _listing_page(world, board.key, mine)
+            for p in mine:
+                files[f"site{board.path}/job/{p.key}/index.html"] = _detail_page(
+                    world, p, world.company(p.company_key))
 
     registry, coverage = _registry(world)
     files["registry/sources.json"] = _dump(registry)
     files["registry/coverage.json"] = _dump(coverage)
 
     first_posting: dict[str, Posting] = {}
-    for p in world.postings:
-        if p.kind in RESEARCHED_KINDS:
-            first_posting.setdefault(p.company_key, p)
-            files[f"fixtures/research/{p.key}.json"] = _dump(_research(world, p, world.company(p.company_key)))
+    for posting in world.postings:
+        first_posting.setdefault(posting.company_key, posting)
+    researched = [p for p in world.postings if any(c.posting_key == p.key for c in world.contacts)]
+    for posting in researched:
+        files[f"fixtures/research/{posting.key}.json"] = _dump(
+            _research(world, posting, world.company(posting.company_key)))
+
+    contacts_by_company: dict[str, list[dict[str, Any]]] = {}
+    for contact in world.contacts:
+        company = world.company(contact.company_key)
+        contacts_by_company.setdefault(company.key, []).append({
+            "name": f"{contact.person.first} {contact.person.last}".strip() or company.name,
+            "role": contact.role, "email": contact.person.email, "route": contact.route,
+            "confidence": contact.confidence, "primary": contact.primary,
+        })
     for company in world.companies:
         posting = first_posting.get(company.key)
-        files[f"fixtures/agent/contact/{company.key}.json"] = _dump(_contact_fixture(company, posting))
+        files[f"fixtures/agent/contact/{company.key}.json"] = _dump(
+            _contact_fixture(world, company, posting, contacts_by_company.get(company.key, [])))
         if posting is not None:
-            files[f"fixtures/agent/followup/{company.key}.json"] = _dump(_followup_fixture(company, posting))
+            files[f"fixtures/agent/followup/{company.key}.json"] = _dump(
+                _followup_fixture(company, posting))
             if company.phone:
                 files[f"fixtures/agent/call/{company.key}.json"] = _dump(_call_fixture(company, posting))
+
     files["fixtures/reviews.json"] = _dump(_reviews(world))
-    files["fixtures/injections.json"] = _dump(_injection(world))
+    files["fixtures/injections.json"] = _dump(_injections(world))
+    files["fixtures/engagements.json"] = _dump(_engagements(world))
+    files["history/runs.json"] = _dump(_runs(world))
+    files["history/schedule.json"] = _dump(_schedule(world))
+    files["history/incidents.json"] = _dump([
+        {"day": i.day_before_day0, "title": i.title, "kind": i.kind, "impact": i.impact,
+         "cause": i.cause, "fix": i.fix, "minutes": i.minutes}
+        for i in sorted(world.incidents, key=lambda x: -x.day_before_day0)
+    ])
+    files["domains.tsv"] = _domains(world)
     files["scenario.json"] = _dump(_scenario(world))
 
     entries = {}
@@ -577,13 +712,13 @@ def emit_world(world: World, out: Path) -> dict[str, Any]:
         data = files[relative].encode("utf-8")
         path.write_bytes(data)
         entries[relative] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    counts = world.counts()
     manifest = {
         "seed": world.seed,
         "day0": world.day0,
-        "origin": world.boards.origin,
-        "companies": len(world.companies),
-        "postings": len(world.postings),
-        "listings": len(jsonld) + len(feed),
+        "origin": world.origin,
+        "fallback_example": world.fallback_example,
+        **counts,
         "files": entries,
         "world_sha256": hashlib.sha256(
             "".join(f"{name}:{entry['sha256']}\n" for name, entry in entries.items()).encode()
@@ -591,3 +726,11 @@ def emit_world(world: World, out: Path) -> dict[str, Any]:
     }
     (out / "manifest.json").write_text(_dump(manifest), encoding="utf-8")
     return manifest
+
+
+def _domains(world: World) -> str:
+    """The register of every domain the world uses, so a reader can see it was checked."""
+
+    from .domains import register_text
+
+    return register_text(world)

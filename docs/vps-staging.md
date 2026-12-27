@@ -76,6 +76,25 @@ rsync -a --delete --exclude .git --exclude .venv --exclude out --exclude .state 
   "$G"/ vps:/opt/gtm-staging/gtm-platform/
 ```
 
+**1b. Refreshing the world later (after a generator change).** The host's world is data, not code: it is copied,
+and the board serves it read-only. Three things go stale together, and the first one fails loudly, the second quietly.
+
+```bash
+cd "$G" && PYTHONPATH=src python3 -m gtm world --out out/world --day0 "$(date -u +%F)"   # a new day 0 per build
+rsync -a --delete out/world/ vps:/opt/gtm-staging/world/
+ssh vps 'install -m 444 /opt/gtm-staging/world/registry/sources.json \
+  /opt/gtm-staging/world/registry/coverage.json /opt/leadpipe-staging/registry/'
+ssh vps 'docker restart gtm-staging-demo-board'
+```
+
+- **The world** must be the one the runner checks: `gtm demo --vps` refuses a host whose `manifest.json` hash is not
+  the Mac's.
+- **The registry** LeadPipe reads is a *copy* at `/opt/leadpipe-staging/registry`, made from the Mac's world at step 4.
+  A new source set that is not copied there fails as `error: 'unknown source ids: <board>'` on every collect. (Or point
+  `LEADPIPE_REGISTRY_DIR` at `/opt/gtm-staging/world/registry` in `/etc/leadpipe-staging/env` and skip the copy.)
+- **The board container** must be restarted: `rsync --delete` replaces the directory a bind mount points at, and a
+  running nginx keeps serving the deleted one, so every page 404s until it is restarted.
+
 **2. Dry run, then the real preflight.** Read-only; fix anything it refuses.
 
 ```bash

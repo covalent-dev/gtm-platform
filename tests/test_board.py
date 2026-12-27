@@ -31,23 +31,32 @@ def board(tmp_path: Path):
 
 
 def test_a_faithful_board_passes(board: Path):
+    import json
+
     report = check(board)
     assert report.ok, report.problems
-    assert report.feed_items == 8 and report.postings == 10
-    assert report.fetched >= 1 + 1 + 8 + 1 + 10  # robots, feed, feed pages, listing, detail pages
+    scenario = json.loads((board / "scenario.json").read_text(encoding="utf-8"))
+    jsonld = {b["key"] for b in scenario["boards"] if b["connector"] == "jsonld"}
+    feeds = {b["key"] for b in scenario["boards"] if b["connector"] == "feed"}
+    pages = sum(1 for p in scenario["postings"] for board in p["boards"] if board in jsonld)
+    items = sum(1 for p in scenario["postings"] for board in p["boards"] if board in feeds)
+    assert report.postings == pages
+    assert report.feed_items == items
+    assert report.fetched >= 1 + len(scenario["boards"]) + pages + items  # robots, listings, pages
 
 
 def test_a_missing_page_is_reported(board: Path):
-    page = sorted((board / "site/feed/job").iterdir())[0]
+    page = sorted((board / "site/boards/naijajobsfeed/job").iterdir())[0]
+    path = f"/boards/naijajobsfeed/job/{page.name}/"
     shutil.rmtree(page)
     report = check(board)
-    assert any(p.startswith(f"/feed/job/{page.name}/: HTTP 404") for p in report.problems), report.problems
+    assert any(p.startswith(f"{path}: HTTP 404") for p in report.problems), report.problems
 
 
 def test_a_board_serving_another_world_is_reported(board: Path, tmp_path: Path):
     other = tmp_path / "other"
     shutil.copytree(board, other)
-    page = sorted((other / "site/jsonld/job").iterdir())[0] / "index.html"
+    page = sorted((other / "site/boards/naijatechjobs/job").iterdir())[0] / "index.html"
     page.write_text(page.read_text(encoding="utf-8") + "<!-- edited -->", encoding="utf-8")
     report = check(other)
     assert any("differ" in p and page.parent.name in p for p in report.problems), report.problems

@@ -284,7 +284,8 @@ def make_runner(world, tmp_path, gateway, **kw):
 def feed(runner, scenario, bounced=True):
     """What the pipeline holds: the sql, Twenty and Mailpit answers the sections read."""
 
-    postings = len(scenario["postings"]) - len([p for p in scenario["postings"] if p["kind"] == "non_tech"])
+    dropped = len([p for p in scenario["postings"] if p["kind"] in ("non_tech", "excluded_role")])
+    postings = len(scenario["postings"]) - dropped
     injections = json.loads((runner.world / "fixtures/injections.json").read_text())
     mail = [{"from": "sender@staging.example", "subject": f"s{i}"} for i in range(runner.approved_count or 4)]
     mail += [{"from": i["from_address"], "subject": i["subject_prefix"]} for i in injections if bounced or i["kind"] != "bounce"]

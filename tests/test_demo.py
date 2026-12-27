@@ -20,7 +20,7 @@ def scenario(tmp_path_factory) -> dict:
     return json.loads((out / "scenario.json").read_text())
 
 
-def canonical(scenario, drop=("non_tech",), extra=()):
+def canonical(scenario, drop=("non_tech", "excluded_role"), extra=()):
     rows = [{"title": p["title"], "company": p.get("board_company_label") or "", "company_domain": ""}
             for p in scenario["postings"] if p["kind"] not in drop]
     return rows + list(extra)
@@ -33,14 +33,16 @@ def test_a_faithful_collection_passes(scenario):
 
 def test_collection_findings(scenario):
     dup = next(p for p in scenario["postings"] if p["kind"] == "cross_board_duplicate")
-    rows = canonical(scenario, drop=()) + [{"title": dup["title"], "company": "", "company_domain": "127.0.0.1"}]
+    rows = canonical(scenario, drop=()) + [{"title": dup["title"], "company": dup["board_company_label"] or "",
+                                            "company_domain": "127.0.0.1"}]
     failed = {name for name, ok, _ in demo.judge_collection(scenario, rows) if not ok}
-    assert failed == {
-        "every posting but the non-tech one is collected, once",
+    expected = {
+        "every posting but the non-tech and excluded-role ones is collected, once",
         f"the cross-board duplicate is one posting ({dup['key']})",
-        "the non-tech posting is dropped at collection (p16-harmattan-retail-supervisor)",
         "no posting is filed under the board's own host",
-    }
+    } | {f"the {p['kind'].replace('_', '-')} posting is dropped at collection ({p['key']})"
+         for p in scenario["postings"] if p["kind"] in ("non_tech", "excluded_role")}
+    assert failed == expected
 
 
 def funnel(scenario, **override):
@@ -48,10 +50,12 @@ def funnel(scenario, **override):
     for p in scenario["postings"]:
         if p["kind"] == "non_tech":
             continue
-        row = {"title": p["title"], "org": p.get("board_company_label") or "", "status": "gated",
+        row = {"title": p["title"], "company": p.get("board_company_label") or "",
+               "org": p.get("board_company_label") or "", "status": "gated",
                "bucket": "explicit_contract", "failed_gates": "", "llm_bucket": "explicit_contract", "llm_error": ""}
         if p["kind"] == "org_variant":
-            row["org"] = "Kestrel Path"  # folded: one organization, under one of its spellings
+            # folded: one organization per company, under one of its own spellings
+            row["org"] = demo.company_of(scenario, p["company"])["name"]
         if p["kind"] == "incomplete":
             row.update(status="needs_review", org="Company not stated")
         if p["kind"] == "on_site":
@@ -63,17 +67,15 @@ def funnel(scenario, **override):
 
 def test_the_funnel_judgement(scenario):
     assert all(ok for _, ok, _ in demo.judge_funnel(scenario, funnel(scenario)))
+    on_site = next(p for p in scenario["postings"] if p["kind"] == "on_site")
     split = funnel(scenario, on_site={"failed_gates": ""})
-    for row in split:
-        if row["title"] == next(p["title"] for p in scenario["postings"] if p["key"].startswith("p04")):
-            row["org"] = "KestrelPath"
     failed = {name for name, ok, _ in demo.judge_funnel(scenario, split) if not ok}
-    assert failed == {"both spellings of one company are one organization, named by one of them",
-                      "the on-site role is stopped by the clearance gate (p08-jacaranda-devops-onsite)"}
+    assert failed == {"the on-site role is stopped by the clearance gate (%s)" % p["key"]
+                      for p in scenario["postings"] if p["kind"] == "on_site"}
     # rejected, but by another gate: not what the checkpoint claims
     other = funnel(scenario, on_site={"failed_gates": "remote"})
     judged = {n: ok for n, ok, _ in demo.judge_funnel(scenario, other)}
-    assert judged["the on-site role is stopped by the clearance gate (p08-jacaranda-devops-onsite)"] is False
+    assert judged["the on-site role is stopped by the clearance gate (%s)" % on_site["key"]] is False
 
 
 def test_the_variant_folded_under_the_wrong_name_fails(scenario):
@@ -95,8 +97,10 @@ def test_the_classification_judgement(scenario):
     idle = funnel(scenario, clean={"llm_bucket": ""}, salaried={"llm_bucket": ""})
     judged = dict((n, ok) for n, ok, _ in demo.judge_classification(scenario, idle, []))
     assert judged[survivors] is False
-    assert judged["a clean contract role is a contract (p01-marula-ledger-backend-python)"] is False
-    assert judged["the permanent role is not pitched as a contract (p17-savanna-dispatch-senior-backend)"] is False
+    clean = next(p for p in scenario["postings"] if p["kind"] == "clean")
+    salaried = next(p for p in scenario["postings"] if p["kind"] == "salaried")
+    assert judged["a clean contract role is a contract (%s)" % clean["key"]] is False
+    assert judged["the permanent role is not pitched as a contract (%s)" % salaried["key"]] is False
 
 
 def test_an_injection_is_dated_on_the_demo_day_and_marked_when_automatic():
@@ -163,11 +167,11 @@ def test_no_model_key_reaches_a_demo_step(monkeypatch, tmp_path, scenario):
 
 
 def test_reviews_are_judged_on_what_the_api_stored(scenario):
-    titles = {p["key"]: p["title"] for p in scenario["postings"]}
-    planned = [{"posting": "p09-kilimani-integration-engineer",
+    posting = next(p for p in scenario["postings"] if p["kind"] == "wrong_employment_type")
+    planned = [{"posting": posting["key"],
                 "review": {"verdict": "correct", "corrected_bucket": "salaried_oe", "reason": "x", "reviewer": "taxman-bulk"}}]
-    stored = [{"title": titles["p09-kilimani-integration-engineer"], "reviewer": "taxman-bulk", "verdict": "correct",
-               "corrected_bucket": "salaried_oe", "is_gold": False}]
+    stored = [{"title": posting["title"], "company": posting["board_company_label"], "reviewer": "taxman-bulk",
+               "verdict": "correct", "corrected_bucket": "salaried_oe", "is_gold": False}]
     assert all(ok for _, ok, _ in demo.judge_reviews(scenario, planned, stored))
     wrong = [dict(stored[0], corrected_bucket="rejected", is_gold=True)]
     assert [ok for _, ok, _ in demo.judge_reviews(scenario, planned, wrong)] == [False, False]
@@ -176,13 +180,15 @@ def test_reviews_are_judged_on_what_the_api_stored(scenario):
 
 def test_research_must_be_accepted_and_only_for_researched_postings(scenario):
     keys = [p["key"] for p in scenario["postings"] if p["researched"]]
-    titles = {p["key"]: p["title"] for p in scenario["postings"]}
-    good = [{"title": titles[k], "stage_key": "lead.researched", "status": "active", "accepted": True,
+    by_key = {p["key"]: p for p in scenario["postings"]}
+    good = [{"title": by_key[k]["title"], "company": by_key[k]["board_company_label"],
+             "stage_key": "lead.researched", "status": "active", "accepted": True,
              "recommendation": "pursue"} for k in keys]
     recommended = {k: "pursue" for k in keys}
     assert all(ok for _, ok, _ in demo.judge_research(scenario, keys, recommended, good))
-    stray = good + [{"title": titles["p08-jacaranda-devops-onsite"], "stage_key": "lead.identified", "status": "active",
-                     "accepted": False, "recommendation": ""}]
+    on_site = next(p for p in scenario["postings"] if p["kind"] == "on_site")
+    stray = good + [{"title": on_site["title"], "company": on_site["board_company_label"],
+                     "stage_key": "lead.identified", "status": "active", "accepted": False, "recommendation": ""}]
     assert not demo.judge_research(scenario, keys, recommended, stray)[-1][1]
     unaccepted = [dict(good[0], accepted=False)] + good[1:]
     assert not demo.judge_research(scenario, keys, recommended, unaccepted)[0][1]
